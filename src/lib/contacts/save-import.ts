@@ -7,6 +7,7 @@ import {
 } from "@prisma/client";
 import { ingestContactFile } from "@/lib/contacts/ingest";
 import {
+  addImportTag,
   addListTag,
   hasListTag,
   parseImportDecisions,
@@ -92,7 +93,7 @@ export async function saveContactImport(
   const listSide = input.listSide ?? null;
 
   const unique: ParsedContact[] = [];
-  const merges: Array<{ id: string; tags: string[] }> = [];
+  const mergeIds: Array<{ id: string; tags: string[] }> = [];
   const seen = new Set<string>();
   let duplicateCount = 0;
 
@@ -111,7 +112,7 @@ export async function saveContactImport(
       duplicateCount += 1;
       continue;
     }
-    merges.push({
+    mergeIds.push({
       id: found.id,
       tags: addListTag(found.heuristicTags, listSide),
     });
@@ -137,6 +138,11 @@ export async function saveContactImport(
     },
   });
 
+  const merges = mergeIds.map((merge) => ({
+    id: merge.id,
+    tags: addImportTag(merge.tags, record.id),
+  }));
+
   if (unique.length > 0) {
     await db.contact.createMany({
       data: unique.map((contact) => {
@@ -158,7 +164,7 @@ export async function saveContactImport(
           emails: contact.emails,
           phonesOriginal: contact.phonesOriginal,
           phonesE164: contact.phonesE164,
-          heuristicTags: tags,
+          heuristicTags: addImportTag(tags, record.id),
           fingerprint: contact.fingerprint,
           pipelineStatus: promote
             ? pipelineFromImport(decision.pipeline)

@@ -6,33 +6,37 @@ The couple’s product lives here. Guests RSVP on a tokenized public page.
 
 ## Status
 
-**Phases 1–7 of this horizon are built.** Dispatcher and live reception are Later. The app is not deployed to Vercel yet (Neon Postgres is connected).
+**Phases 1–8 of this horizon are built.** Dispatcher send and live reception are Later. The app is not deployed to Vercel yet (Neon Postgres is connected).
 
 | Phase | Name | Status |
 | --- | --- | --- |
 | 1 | Foundation (schema, theme, seed, tests) | Done |
 | 2 | Contact parser & ingest | Done |
 | 3 | Workspace, import wizard | Done |
-| 4 | Planning board | Done |
-| 5 | Bride / Groom / Together lists | Done |
+| 4 | Plan (shared Google Doc) | Done |
+| 5 | People lists (Review / Invite / Maybe / Trash) | Done |
 | 6 | Allocation (seats, bulk) | Done |
 | 7 | Personalized guest RSVP page | Done |
+| 8 | Name lists, saved imports, RSVP export | Done |
 | Later | Dispatcher (SMS / WhatsApp) | Not started |
 | Later | Analytics & live reception | Not started |
 
-Full roadmap and Design Bible: [docs/PLAN.md](docs/PLAN.md). UI follows Tel Aviv Studio (Geist, oxide, app shell). Guest RSVP is a ceremony surface and must not leak into admin.
+Full roadmap and Design Bible: [docs/PLAN.md](docs/PLAN.md). UI follows Can’t Sit (Geist UI, Fraunces wordmark, lipstick pulse, app shell). Guest RSVP is a ceremony surface and must not leak into admin.
+
+Mobile is the primary UX. Desktop is the dense variant.
 
 ## What’s built
 
 - Next.js 16 App Router, React 19, TypeScript, Tailwind 4, Prisma 6, Postgres (Neon in `.env`, local `vows_test` for Vitest).
-- Couple workspace: left nav (Plan / People / Import).
-- Planning board at `/plan`: drag columns, owner filter, task drawer.
-- People at `/guests`: Unassigned, partner lists, Together; drag or tap to assign a side.
-- Import wizard at `/import`: preview (new / already on list / skipped) then confirm → Unassigned.
+- Couple workspace: desktop left nav; mobile compact top bar + bottom tabs (Plan / People / Import). No hamburger.
+- Plan at `/plan`: couple’s shared Google Doc or Sheet. Desktop embeds it; mobile opens it in Google. Kanban code exists but is not the daily home.
+- People at `/guests`: Review, Invite, Maybe, Trash, plus whose list (All / partner / Both). Mobile: swipe right to Invite, left to Maybe; Trash is a button. Desktop: chips, keyboard (`1` `2` `3` `Z`), drag onto tabs.
+- Import at `/import`: name the list, pick whose it is, preview (new / already on list / skipped), confirm → Review. Saved lists can be renamed or removed (people stay). Second mode: `/import?mode=names` (paste a list; unique full names auto-match; same first names and Notes headings need a check; Invite).
+- **Export** on People (current tab / whose list / search) and on each saved import. CSV: `name,phone,email,seats,side,rsvp_link,rsvp_status` — `rsvp_link` is `/rsvp/{token}`.
 - Israeli phone normalization (`052-…` → `+972…`), fingerprint dedup, heuristic tags (Family, Work, Army, Vendor, DJ, Photographer).
 - Public `/rsvp/[token]`: meals, calendar, maps.
 - Schema also covers later work: seating, dispatch, check-in.
-- Seed: Maya & Noam, ~24 contacts, 12 curated guests, planning tasks.
+- Seed: Idan & Noam.
 
 ## What’s not built
 
@@ -70,12 +74,16 @@ npm run typecheck
 | Path | Purpose |
 | --- | --- |
 | `/` | Redirects to `/plan` |
-| `/plan` | Planning board (daily home) |
-| `/guests` | Together list |
-| `/guests?side=unassigned` | Unassigned inbox |
-| `/guests?side=partner_a` | Partner A list |
-| `/guests?side=partner_b` | Partner B list |
-| `/import` | Import wizard |
+| `/plan` | Shared Google Doc or Sheet (daily home) |
+| `/guests` | People — Review inbox |
+| `/guests?side=invite` | Invite list |
+| `/guests?side=maybe` | Maybe list |
+| `/guests?side=trash` | Trash |
+| `/guests?list=partner_a` | Filter by partner A’s list |
+| `/guests?list=partner_b` | Filter by partner B’s list |
+| `/import` | Contact file import (vCard / CSV) |
+| `/import?mode=names` | Paste a name list and match contacts |
+| `/guests/export` | Download the current People list as an RSVP CSV |
 | `/admin/import` | Redirects to `/import` |
 | `/rsvp/[token]` | Guest RSVP (ceremony surface) |
 | `/internal/tokens` | Internal Studio preview (not product) |

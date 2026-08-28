@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { BrandLockup, BrandMark, PRODUCT_NAME } from "@/components/brand-mark";
+import { CoupleLine } from "@/components/page-header";
 import { cn } from "@/lib/utils";
 
 export function WorkspaceNav({
@@ -30,8 +32,8 @@ export function WorkspaceNav({
   return (
     <>
       <aside className="sticky top-0 hidden h-dvh w-[220px] shrink-0 flex-col border-e border-rule bg-canvas px-4 py-6 md:flex">
-        <p className="text-[15px] font-medium tracking-tight">Vows</p>
-        <p className="mt-1 text-sm text-ink-muted">{coupleLabel}</p>
+        <BrandLockup />
+        <CoupleLine className="mt-3" label={coupleLabel} />
         <nav className="mt-8 flex flex-col gap-1" aria-label="Workspace">
           {items.map((item) => (
             <Link
@@ -41,8 +43,8 @@ export function WorkspaceNav({
               className={cn(
                 "flex min-h-11 items-center justify-between rounded-md px-3 text-sm transition-colors",
                 item.current
-                  ? "bg-secondary text-ink"
-                  : "text-ink-muted hover:bg-secondary/70 hover:text-ink",
+                  ? "border-s-2 border-oxide bg-secondary text-ink"
+                  : "border-s-2 border-transparent text-ink-muted hover:bg-secondary/70 hover:text-ink",
               )}
             >
               <span>{item.label}</span>
@@ -54,9 +56,12 @@ export function WorkspaceNav({
         </nav>
       </aside>
       <header className="sticky top-0 z-20 border-b border-rule bg-canvas/95 pt-[env(safe-area-inset-top)] backdrop-blur-sm md:hidden">
-        <div className="flex h-14 items-center justify-between gap-3 px-4">
-          <p className="text-[15px] font-medium tracking-tight">Vows</p>
-          <p className="min-w-0 truncate text-sm text-ink-muted">{coupleLabel}</p>
+        <div className="flex h-20 items-center justify-between gap-3 px-4">
+          <div className="flex min-w-0 items-center" aria-label={PRODUCT_NAME}>
+            <BrandMark size={64} />
+            <span className="sr-only">{PRODUCT_NAME}</span>
+          </div>
+          <CoupleLine className="min-w-0 truncate text-end" label={coupleLabel} />
         </div>
       </header>
       <nav
@@ -70,10 +75,16 @@ export function WorkspaceNav({
               href={item.href}
               aria-current={item.current ? "page" : undefined}
               className={cn(
-                "flex min-h-11 flex-1 items-center justify-center gap-1.5 text-sm transition-colors",
+                "relative flex min-h-11 flex-1 items-center justify-center gap-1.5 text-sm transition-colors",
                 item.current ? "text-ink" : "text-ink-muted hover:text-ink",
               )}
             >
+              {item.current ? (
+                <span
+                  aria-hidden
+                  className="absolute inset-x-0 top-0 h-0.5 bg-oxide"
+                />
+              ) : null}
               {item.label}
               {item.count != null && item.count > 0 ? (
                 <span className="tabular-nums text-oxide">{item.count}</span>

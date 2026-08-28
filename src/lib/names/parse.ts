@@ -1,8 +1,11 @@
+import { foldName } from "@/lib/contacts/fingerprint";
 import { looksLikePhoneName } from "@/lib/contacts/phone";
 import { parseCsv, headerIndex } from "@/lib/contacts/csv";
-import type { ParsedName } from "@/lib/names/types";
+import type { ParsedName, ParsedNameList, SkippedNameLine } from "@/lib/names/types";
 
 const MAX_SEATS = 50;
+const MAX_NOTE_CHARS = 80;
+const MAX_NAME_WORDS = 6;
 const FAMILY_PREFIX = /^(?:the)\s+(.+)$/i;
 const FAMILY_SUFFIX = /^(.+)\s+family$/i;
 const HEBREW_FAMILY = /^משפחת\s+(.+)$/;
@@ -13,6 +16,83 @@ const BULLET = /^(?:\d+[.)]\s+|[-*•]\s+)/;
 const NAME_HEADERS = ["name", "full name", "full_name", "display name"];
 const FIRST_HEADERS = ["first name", "given name", "first", "given"];
 const LAST_HEADERS = ["last name", "family name", "last", "family"];
+const HEADING_SUFFIX =
+  /(?:^|[\s'’])(?:side|list|friends|friend|guests|guest|notes|note|rsvp)\s*$/i;
+const HEBREW_HEADING_SUFFIX = /(?:צד(?:\s+ה?(?:כלה|חתן))?|רשימ[הת]|חברים|אורחים)\s*$/;
+const SEPARATOR = /^[-–—*=_~]{2,}$/;
+const URL_LIKE = /https?:\/\/|www\./i;
+
+const HEADING_PHRASES = [
+  "family",
+  "friends",
+  "friend",
+  "work",
+  "army",
+  "idf",
+  "guests",
+  "guest",
+  "bride",
+  "groom",
+  "couple",
+  "together",
+  "both",
+  "shared",
+  "rsvp",
+  "table",
+  "notes",
+  "note",
+  "wedding",
+  "invite",
+  "invited",
+  "maybe",
+  "yes",
+  "no",
+  "adults",
+  "kids",
+  "children",
+  "vip",
+  "staff",
+  "vendors",
+  "untitled",
+  "list",
+  "name",
+  "names",
+  "contacts",
+  "people",
+  "side",
+  "his",
+  "hers",
+  "ours",
+  "others",
+  "misc",
+  "plus one",
+  "plus ones",
+  "family and friends",
+  "friends and family",
+  "mom's side",
+  "dad's side",
+  "his side",
+  "her side",
+  "bride's side",
+  "groom's side",
+  "משפחה",
+  "חברים",
+  "עבודה",
+  "אורחים",
+  "רשימה",
+  "הערות",
+  "כלה",
+  "חתן",
+  "צד כלה",
+  "צד חתן",
+];
+
+const HEADING_FOLDED = new Set(HEADING_PHRASES.map((phrase) => foldName(phrase)));
+const TITLE_FAMILY_HEADS = new Set(
+  ["the", "our", "my", "his", "her", "their", "your", "family", "friends", "friend", "חברים", "משפחה"].map(
+    (word) => foldName(word),
+  ),
+);
 
 function usable(value: string | null | undefined): string | null {
   const trimmed = value?.trim() || "";
@@ -29,6 +109,74 @@ function stripLine(line: string): string {
     .replace(TIMESTAMP_LOOSE, "")
     .replace(BULLET, "")
     .trim();
+}
+
+function headingFold(value: string): string {
+  return foldName(value.replace(/[:：]+$/u, "").replace(/^#+\s*/, "").trim());
+}
+
+function isTitleFamilyHead(value: string): boolean {
+  return TITLE_FAMILY_HEADS.has(foldName(value));
+}
+
+function isFamilyUnitHead(head: string): boolean {
+  if (isTitleFamilyHead(head)) {
+    return false;
+  }
+  if (/\b(?:and|&)\b/i.test(head) || /\sו-?\s/u.test(` ${head} `)) {
+    return false;
+  }
+  return true;
+}
+
+function isFamilyUnit(line: string): boolean {
+  const hebrew = line.match(HEBREW_FAMILY);
+  if (hebrew?.[1] && isFamilyUnitHead(hebrew[1])) {
+    return true;
+  }
+  const prefix = line.match(FAMILY_PREFIX);
+  if (prefix?.[1] && isFamilyUnitHead(prefix[1])) {
+    return true;
+  }
+  const suffix = line.match(FAMILY_SUFFIX);
+  if (suffix?.[1] && isFamilyUnitHead(suffix[1])) {
+    return true;
+  }
+  return false;
+}
+
+export function classifySkippedLine(line: string): SkippedNameLine["reason"] | null {
+  const trimmed = line.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (SEPARATOR.test(trimmed) || /^#+\s+/.test(trimmed)) {
+    return "heading";
+  }
+  if (URL_LIKE.test(trimmed) || trimmed.includes("@")) {
+    return "note";
+  }
+  if (trimmed.length > MAX_NOTE_CHARS) {
+    return "note";
+  }
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length > MAX_NAME_WORDS) {
+    return "note";
+  }
+  if (isFamilyUnit(trimmed.replace(/[:：]+$/u, ""))) {
+    return null;
+  }
+  if (/[:：]\s*$/u.test(trimmed)) {
+    return "heading";
+  }
+  const folded = headingFold(trimmed);
+  if (HEADING_FOLDED.has(folded)) {
+    return "heading";
+  }
+  if (HEADING_SUFFIX.test(trimmed) || HEBREW_HEADING_SUFFIX.test(trimmed)) {
+    return "heading";
+  }
+  return null;
 }
 
 function splitSeats(line: string): { name: string; allocatedSeats: number } {
@@ -64,11 +212,21 @@ function shareFamily(left: string, right: string): [string, string] {
 function splitCouple(line: string): string[] {
   const hebrew = line.match(/^(.+?)\s+ו-?\s*(.+)$/u);
   if (hebrew?.[1] && hebrew[2]) {
-    return shareFamily(hebrew[1].trim(), hebrew[2].trim());
+    const left = hebrew[1].trim();
+    const right = hebrew[2].trim();
+    if (classifySkippedLine(left) || classifySkippedLine(right)) {
+      return [line];
+    }
+    return shareFamily(left, right);
   }
   const english = line.match(/^(.+?)\s+(?:and|&)\s+(.+)$/i);
   if (english?.[1] && english[2]) {
-    return shareFamily(english[1].trim(), english[2].trim());
+    const left = english[1].trim();
+    const right = english[2].trim();
+    if (classifySkippedLine(left) || classifySkippedLine(right)) {
+      return [line];
+    }
+    return shareFamily(left, right);
   }
   return [line];
 }
@@ -195,15 +353,26 @@ function sourceLines(text: string): string[] {
   return lines;
 }
 
-export function parseNameList(text: string): ParsedName[] {
-  const parsed: ParsedName[] = [];
+export function parseNameListDetailed(text: string): ParsedNameList {
+  const names: ParsedName[] = [];
+  const skipped: SkippedNameLine[] = [];
   for (const line of sourceLines(text)) {
     const stripped = stripLine(line);
     if (!usable(stripped)) {
       continue;
     }
+    const skipWhole = classifySkippedLine(stripped);
+    if (skipWhole) {
+      skipped.push({ raw: stripped, reason: skipWhole });
+      continue;
+    }
     const { name, allocatedSeats } = splitSeats(stripped);
     if (!usable(name)) {
+      continue;
+    }
+    const skipName = classifySkippedLine(name);
+    if (skipName) {
+      skipped.push({ raw: name, reason: skipName });
       continue;
     }
     for (const piece of splitCouple(name)) {
@@ -211,8 +380,17 @@ export function parseNameList(text: string): ParsedName[] {
       if (!displayName) {
         continue;
       }
-      parsed.push(toParsedName(line, displayName, allocatedSeats));
+      const skipPiece = classifySkippedLine(displayName);
+      if (skipPiece) {
+        skipped.push({ raw: displayName, reason: skipPiece });
+        continue;
+      }
+      names.push(toParsedName(line, displayName, allocatedSeats));
     }
   }
-  return parsed;
+  return { names, skipped };
+}
+
+export function parseNameList(text: string): ParsedName[] {
+  return parseNameListDetailed(text).names;
 }

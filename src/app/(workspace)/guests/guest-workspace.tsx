@@ -119,6 +119,28 @@ function listHref(
   return qs ? `${pathname}?${qs}` : pathname;
 }
 
+function exportHref(searchParams: URLSearchParams): string {
+  const params = new URLSearchParams();
+  const side = searchParams.get("side");
+  const list = searchParams.get("list");
+  const query = searchParams.get("q");
+  const importId = searchParams.get("import");
+  if (side) {
+    params.set("side", side);
+  }
+  if (list) {
+    params.set("list", list);
+  }
+  if (query) {
+    params.set("q", query);
+  }
+  if (importId) {
+    params.set("import", importId);
+  }
+  const qs = params.toString();
+  return qs ? `/guests/export?${qs}` : "/guests/export";
+}
+
 function filterLabel(
   filter: SideFilter,
   partnerAName: string,
@@ -538,6 +560,9 @@ export function GuestWorkspace({
         : listOwner === "shared"
           ? "Both"
           : null;
+  const fromNames = searchParams.get("from") === "names";
+  const namesAddedRaw = Number.parseInt(searchParams.get("added") ?? "", 10);
+  const namesAdded = Number.isFinite(namesAddedRaw) ? namesAddedRaw : 0;
   const emptyHeadline = query
     ? hiddenIds.length > 0
       ? "Moved off this list"
@@ -768,6 +793,21 @@ export function GuestWorkspace({
           >
             Redo
           </Button>
+          <Link
+            href={exportHref(searchParams)}
+            className={cn(
+              buttonVariants({ variant: "outline", size: "sm" }),
+              "no-underline",
+            )}
+          >
+            Export
+          </Link>
+          <Link
+            href="/import?mode=names"
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "no-underline")}
+          >
+            Match a Name List
+          </Link>
         </div>
       </div>
       {fromImport ? (
@@ -780,6 +820,13 @@ export function GuestWorkspace({
           {addedCount > 0
             ? " Invite or Maybe moves them off this list. Whoever stays is not invited."
             : ""}
+        </p>
+      ) : null}
+      {fromNames ? (
+        <p className="mt-4 text-[15px] leading-6 text-ink" role="status">
+          {namesAdded === 1
+            ? "Invited 1 person from the name list."
+            : `Invited ${namesAdded} people from the name list.`}
         </p>
       ) : null}
 

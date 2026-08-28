@@ -102,9 +102,46 @@ export const LIST_TAG_VALUES = [
 ] as const;
 
 export const NICKNAME_MAX = 40;
+export const IMPORT_TAG_PREFIX = "import:";
 
 export type ListTag = (typeof LIST_TAG_VALUES)[number];
 export type ListOwnerFilter = "all" | "partner_a" | "partner_b" | "shared";
+
+export function importTag(importId: string): string {
+  return `${IMPORT_TAG_PREFIX}${importId}`;
+}
+
+export function isImportTag(value: string): boolean {
+  return value.startsWith(IMPORT_TAG_PREFIX);
+}
+
+export function hasImportTag(tags: string[], importId: string): boolean {
+  return tags.includes(importTag(importId));
+}
+
+export function addImportTag(tags: string[], importId: string): string[] {
+  const tag = importTag(importId);
+  return tags.includes(tag) ? tags : [...tags, tag];
+}
+
+export function stripImportTag(tags: string[], importId: string): string[] {
+  const tag = importTag(importId);
+  return tags.filter((item) => item !== tag);
+}
+
+export function personOnImport(
+  person: { importId: string | null; heuristicTags: string[] },
+  importId: string,
+): boolean {
+  return person.importId === importId || hasImportTag(person.heuristicTags, importId);
+}
+
+export function parseImportId(raw: string | undefined): string | null {
+  if (!raw || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw)) {
+    return null;
+  }
+  return raw;
+}
 
 export function isListTag(value: string): value is ListTag {
   return (LIST_TAG_VALUES as readonly string[]).includes(value);

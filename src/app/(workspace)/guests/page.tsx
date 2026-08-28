@@ -1,6 +1,7 @@
 import { GuestSide, PipelineStatus } from "@prisma/client";
 import { GuestWorkspace } from "@/app/(workspace)/guests/guest-workspace";
 import type { OwnerCounts, PersonRow } from "@/app/(workspace)/guests/types";
+import { PageHeader } from "@/components/page-header";
 import { personDisplayName } from "@/lib/contacts/assemble";
 import {
   listOwnerMatches,
@@ -42,6 +43,7 @@ export default async function GuestsPage({
     person?: string;
     added?: string;
     from?: string;
+    import?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -57,10 +59,8 @@ export default async function GuestsPage({
   if (!wedding) {
     return (
       <main id="main" className="px-6 py-10 md:px-10">
-        <h1 className="text-2xl font-medium leading-tight tracking-tight md:text-[32px]">
-          People
-        </h1>
-        <p className="mt-4 max-w-md text-[15px] leading-6 text-ink-muted">
+        <PageHeader title="People" />
+        <p className="max-w-md text-[15px] leading-6 text-ink-muted">
           No wedding found. Seed the database first.
         </p>
       </main>
@@ -85,6 +85,7 @@ export default async function GuestsPage({
           note: true,
           heuristicTags: true,
           pipelineStatus: true,
+          importId: true,
         },
       }),
       prisma.guest.findMany({
@@ -111,6 +112,7 @@ export default async function GuestsPage({
               emails: true,
               organization: true,
               heuristicTags: true,
+              importId: true,
             },
           },
         },
@@ -139,6 +141,7 @@ export default async function GuestsPage({
               emails: true,
               organization: true,
               heuristicTags: true,
+              importId: true,
             },
           },
         },
@@ -159,6 +162,7 @@ export default async function GuestsPage({
           note: true,
           heuristicTags: true,
           pipelineStatus: true,
+          importId: true,
         },
       }),
       prisma.guest.findMany({
@@ -186,6 +190,7 @@ export default async function GuestsPage({
               emails: true,
               organization: true,
               heuristicTags: true,
+              importId: true,
             },
           },
         },
@@ -211,6 +216,7 @@ export default async function GuestsPage({
     heuristicTags: contact.heuristicTags,
     pipelineStatus: contact.pipelineStatus,
     side: sideFromListTags(contact.heuristicTags),
+    importId: contact.importId,
     allocatedSeats: null,
     plusOnesAllowed: null,
   }));
@@ -248,6 +254,7 @@ export default async function GuestsPage({
       heuristicTags: guest.contact?.heuristicTags ?? [],
       pipelineStatus: guest.pipelineStatus,
       side: guest.side,
+      importId: guest.contact?.importId ?? null,
       allocatedSeats: guest.allocatedSeats,
       plusOnesAllowed: guest.plusOnesAllowed,
     };
@@ -275,6 +282,7 @@ export default async function GuestsPage({
       heuristicTags: contact.heuristicTags,
       pipelineStatus: contact.pipelineStatus,
       side: sideFromListTags(contact.heuristicTags),
+      importId: contact.importId,
       allocatedSeats: null,
       plusOnesAllowed: null,
     })),
@@ -336,14 +344,10 @@ export default async function GuestsPage({
 
   return (
     <main id="main" className="px-4 py-6 md:px-10 md:py-10">
-      <div className="mb-6 flex flex-col gap-1 md:mb-8">
-        <h1 className="text-2xl font-medium leading-tight tracking-tight md:text-[32px]">
-          {title}
-        </h1>
-        <p className="text-sm text-ink-muted">
-          {wedding.partnerAName} & {wedding.partnerBName}
-        </p>
-      </div>
+      <PageHeader
+        title={title}
+        meta={`${wedding.partnerAName} & ${wedding.partnerBName}`}
+      />
       <GuestWorkspace
         people={people}
         sideFilter={sideFilter}

@@ -81,31 +81,33 @@ function isExact(name: ParsedName, person: IndexedPerson): boolean {
   return false;
 }
 
-function isGivenOrPrefix(name: ParsedName, person: IndexedPerson): boolean {
+function isFamilyOnly(name: ParsedName): boolean {
+  return Boolean(name.familyName && !name.givenName);
+}
+
+function isFuzzy(name: ParsedName, person: IndexedPerson): boolean {
   const folded = foldName(name.displayName);
   const nameGiven = name.givenName ? foldName(name.givenName) : folded;
   const nameFamily = name.familyName ? foldName(name.familyName) : null;
-  const singleToken = !name.familyName || name.givenName === name.displayName;
 
-  if (nameFamily && !name.givenName) {
+  if (isFamilyOnly(name) && nameFamily) {
     return Boolean(person.foldedFamily && person.foldedFamily === nameFamily);
   }
 
-  if (singleToken && nameGiven) {
+  const singleToken = !name.familyName || name.givenName === name.displayName;
+  if (singleToken && nameGiven && nameGiven.length >= 2) {
     if (person.foldedGiven && person.foldedGiven === nameGiven) {
       return true;
     }
     if (person.tokens[0] && person.tokens[0] === nameGiven) {
       return true;
     }
-    if (folded.length >= 2 && person.foldedFull.startsWith(folded)) {
-      return true;
-    }
+    return false;
   }
 
   const nameTokens = tokensOf(name.displayName);
   if (
-    nameTokens.length > 0 &&
+    nameTokens.length >= 2 &&
     nameTokens.every((token) => person.tokens.includes(token))
   ) {
     return true;
@@ -113,12 +115,12 @@ function isGivenOrPrefix(name: ParsedName, person: IndexedPerson): boolean {
   return false;
 }
 
-function uniqueHits(
+function hitsOf(
   name: ParsedName,
-  available: IndexedPerson[],
+  people: IndexedPerson[],
   predicate: (name: ParsedName, person: IndexedPerson) => boolean,
 ): IndexedPerson[] {
-  return available.filter((person) => predicate(name, person));
+  return people.filter((person) => predicate(name, person));
 }
 
 function rowOf(
@@ -127,7 +129,7 @@ function rowOf(
   confidence: NameListConfidence,
   hits: IndexedPerson[],
 ): NameListMatchRow {
-  const suggested = hits.length === 1 ? hits[0] : null;
+  const suggested = confidence !== "ambiguous" && hits.length === 1 ? hits[0] : null;
   return {
     index,
     name,
@@ -145,8 +147,8 @@ function rowOf(
     alternatives: hits.map((hit) => ({
       key: hit.key,
       contactId: hit.contactId,
-      guestId: hit.guestId,
       displayName: hit.displayName,
+      guestId: hit.guestId,
       phone: hit.phone,
       alreadyInvited: hit.alreadyInvited,
     })),
@@ -161,11 +163,16 @@ export function matchNameList(
   const claimed = new Set<string>();
   const rows: Array<NameListMatchRow | null> = names.map(() => null);
 
-  function available(): IndexedPerson[] {
-    return indexed.filter((person) => !claimed.has(person.key));
+  function openHits(hits: IndexedPerson[]): IndexedPerson[] {
+    return hits.filter((person) => !claimed.has(person.key));
   }
 
-  function claim(index: number, name: ParsedName, hits: IndexedPerson[], confidence: NameListConfidence) {
+  function claim(
+    index: number,
+    name: ParsedName,
+    hits: IndexedPerson[],
+    confidence: NameListConfidence,
+  ) {
     const hit = hits[0];
     if (hit && hits.length === 1) {
       claimed.add(hit.key);
@@ -174,11 +181,17 @@ export function matchNameList(
   }
 
   names.forEach((name, index) => {
-    const hits = uniqueHits(name, available(), isExact);
-    if (hits.length === 1) {
-      claim(index, name, hits, "exact");
+    const hits = hitsOf(name, indexed, isExact);
+    const open = openHits(hits);
+    if (hits.length === 1 && open.length === 1) {
+      claim(index, name, open, "exact");
     } else if (hits.length > 1) {
-      rows[index] = rowOf(index, name, "ambiguous", hits);
+      rows[index] = rowOf(
+        index,
+        name,
+        "ambiguous",
+        open.length > 0 ? open : hits,
+      );
     }
   });
 
@@ -186,11 +199,17 @@ export function matchNameList(
     if (rows[index]) {
       return;
     }
-    const hits = uniqueHits(name, available(), isGivenOrPrefix);
-    if (hits.length === 1) {
-      claim(index, name, hits, "unique_given");
+    const hits = hitsOf(name, indexed, isFuzzy);
+    const open = openHits(hits);
+    if (hits.length === 1 && open.length === 1) {
+      claim(index, name, open, "unique_given");
     } else if (hits.length > 1) {
-      rows[index] = rowOf(index, name, "ambiguous", hits);
+      rows[index] = rowOf(
+        index,
+        name,
+        "ambiguous",
+        open.length > 0 ? open : hits,
+      );
     } else {
       rows[index] = rowOf(index, name, "none", []);
     }

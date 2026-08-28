@@ -1,14 +1,20 @@
 import { GuestSide, PipelineStatus, Prisma, type PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { applyPipelineDecision } from "@/lib/contacts/triage";
-import { personDisplayName } from "@/lib/contacts/assemble";
+import { assembleContact, personDisplayName } from "@/lib/contacts/assemble";
 import {
+  addImportTag,
+  addListTag,
   isQuickTag,
   listTagFromSide,
   LIST_TAG_VALUES,
   toggleTag,
   type QuickTag,
 } from "@/lib/contacts/import-label";
+import {
+  createNameListImport,
+  stampContactOnImport,
+} from "@/lib/contacts/imported-lists";
 import {
   isAssignableSide,
   type AssignableSide,
@@ -76,12 +82,25 @@ export async function confirmNameList(
   input: {
     weddingId: string;
     side: AssignableSide;
+    nickname: string;
     decisions: NameListDecision[];
   },
 ) {
   if (!isAssignableSide(input.side)) {
     throw new Error("Pick who this person belongs with.");
   }
+
+  const kept = input.decisions.filter((decision) => decision.kind !== "skip");
+  const record = await createNameListImport(db, {
+    weddingId: input.weddingId,
+    nickname: input.nickname,
+    rowCount: kept.length,
+    createdCount: input.decisions.filter((decision) => decision.kind === "add")
+      .length,
+    duplicateCount: input.decisions.filter(
+      (decision) => decision.kind === "already_invited",
+    ).length,
+  });
 
   const claimedContacts = new Set<string>();
   const claimedGuests = new Set<string>();
@@ -90,6 +109,24 @@ export async function confirmNameList(
   let skippedCount = 0;
   let alreadyInvitedCount = 0;
 
+  async function attachAndInvite(contactId: string) {
+    if (claimedContacts.has(contactId)) {
+      throw new Error("That person is already matched on this list.");
+    }
+    claimedContacts.add(contactId);
+    await stampContactOnImport(db, {
+      contactId,
+      weddingId: input.weddingId,
+      importId: record.id,
+      side: input.side,
+    });
+    await applyPipelineDecision(db, {
+      contactId,
+      nextStatus: PipelineStatus.INVITE,
+      side: input.side,
+    });
+  }
+
   for (const decision of input.decisions) {
     if (decision.kind === "skip") {
       skippedCount += 1;
@@ -97,37 +134,70 @@ export async function confirmNameList(
     }
     if (decision.kind === "already_invited") {
       alreadyInvitedCount += 1;
+      if (decision.contactId) {
+        await stampContactOnImport(db, {
+          contactId: decision.contactId,
+          weddingId: input.weddingId,
+          importId: record.id,
+          side: input.side,
+        });
+      }
       continue;
     }
     if (decision.kind === "add") {
-      await createGuestFromName(db, {
-        weddingId: input.weddingId,
-        displayName: decision.displayName,
+      const assembled = assembleContact({
+        fullName: decision.displayName,
         givenName: decision.givenName,
         familyName: decision.familyName,
-        side: input.side,
-        allocatedSeats: decision.allocatedSeats,
+        phones: [],
+        emails: [],
+        raw: { source: "name-list" },
       });
+      if (!assembled) {
+        throw new Error("Add a name before inviting.");
+      }
+      const existing = await db.contact.findFirst({
+        where: {
+          weddingId: input.weddingId,
+          fingerprint: assembled.fingerprint,
+        },
+        select: { id: true },
+      });
+      if (existing) {
+        await attachAndInvite(existing.id);
+      } else {
+        const created = await db.contact.create({
+          data: {
+            weddingId: input.weddingId,
+            importId: record.id,
+            fullName: assembled.fullName,
+            givenName: assembled.givenName,
+            familyName: assembled.familyName,
+            emails: assembled.emails,
+            phonesOriginal: assembled.phonesOriginal,
+            phonesE164: assembled.phonesE164,
+            heuristicTags: addImportTag(
+              addListTag([], input.side),
+              record.id,
+            ),
+            fingerprint: assembled.fingerprint,
+            pipelineStatus: PipelineStatus.INBOX,
+            rawJson: assembled.raw as Prisma.InputJsonValue,
+          },
+          select: { id: true },
+        });
+        claimedContacts.add(created.id);
+        await applyPipelineDecision(db, {
+          contactId: created.id,
+          nextStatus: PipelineStatus.INVITE,
+          side: input.side,
+        });
+      }
       addedCount += 1;
       continue;
     }
     if (decision.kind === "match") {
-      if (claimedContacts.has(decision.contactId)) {
-        throw new Error("That person is already matched on this list.");
-      }
-      const owned = await db.contact.findFirst({
-        where: { id: decision.contactId, weddingId: input.weddingId },
-        select: { id: true },
-      });
-      if (!owned) {
-        throw new Error("Contact not found.");
-      }
-      claimedContacts.add(decision.contactId);
-      await applyPipelineDecision(db, {
-        contactId: decision.contactId,
-        nextStatus: PipelineStatus.INVITE,
-        side: input.side,
-      });
+      await attachAndInvite(decision.contactId);
       invitedCount += 1;
       continue;
     }
@@ -143,24 +213,27 @@ export async function confirmNameList(
       throw new Error("Guest not found.");
     }
     claimedGuests.add(decision.guestId);
-    await db.guest.update({
-      where: { id: guest.id },
-      data: {
-        pipelineStatus: PipelineStatus.INVITE,
-        side: input.side,
-      },
-    });
     if (guest.contactId) {
-      claimedContacts.add(guest.contactId);
-      await db.contact.update({
-        where: { id: guest.contactId },
-        data: { pipelineStatus: PipelineStatus.INVITE },
+      await attachAndInvite(guest.contactId);
+    } else {
+      await db.guest.update({
+        where: { id: guest.id },
+        data: {
+          pipelineStatus: PipelineStatus.INVITE,
+          side: input.side,
+        },
       });
     }
     invitedCount += 1;
   }
 
-  return { invitedCount, addedCount, skippedCount, alreadyInvitedCount };
+  return {
+    importId: record.id,
+    invitedCount,
+    addedCount,
+    skippedCount,
+    alreadyInvitedCount,
+  };
 }
 
 export async function triageContact(

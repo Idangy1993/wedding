@@ -9,7 +9,7 @@ export { QUICK_TAGS, type QuickTag };
 export function personRowToneClass(pipeline: PipelineStatus): string {
   switch (pipeline) {
     case PipelineStatus.INVITE:
-      return "border-s-4 border-oxide bg-[#F8E4D8]";
+      return "border-s-4 border-oxide bg-oxide/10";
     case PipelineStatus.MAYBE:
       return "border-s-4 border-[#C4A035] bg-[#F7EDD4]";
     case PipelineStatus.EXCLUDE:
@@ -24,8 +24,8 @@ export const TAG_CHIP: Record<
   { on: string; off: string }
 > = {
   Family: {
-    on: "bg-[#C24E1D] text-[#FFFEFC]",
-    off: "bg-[#F6D9CC] text-[#8B3A1C] hover:bg-[#EFC4B0]",
+    on: "bg-oxide text-canvas",
+    off: "bg-oxide/15 text-oxide hover:bg-oxide/25",
   },
   Work: {
     on: "bg-[#2F5F8A] text-[#FFFEFC]",

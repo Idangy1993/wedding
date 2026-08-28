@@ -35,7 +35,7 @@ test("matches given and family in either order", () => {
   expect(rows[0]?.confidence).toBe("exact");
 });
 
-test("pre-accepts a unique given name", () => {
+test("suggests a unique given name without calling it exact", () => {
   const names = parseNameList("Dana");
   const rows = matchNameList(names, [
     person({ displayName: "Dana Levi", givenName: "Dana", familyName: "Levi" }),
@@ -127,4 +127,67 @@ test("gives exact matches priority over unique given names", () => {
   const dana = rows.find((row) => row.name.displayName === "Dana");
   expect(danaLevi?.confidence).toBe("exact");
   expect(dana?.confidence).toBe("none");
+});
+
+test("keeps a leftover given name ambiguous when several people share it", () => {
+  const names = parseNameList("Dana Levi\nDana");
+  const rows = matchNameList(names, [
+    person({
+      contactId: "a",
+      displayName: "Dana Levi",
+      givenName: "Dana",
+      familyName: "Levi",
+    }),
+    person({
+      contactId: "b",
+      displayName: "Dana Cohen",
+      givenName: "Dana",
+      familyName: "Cohen",
+    }),
+  ]);
+  const leftover = rows.find((row) => row.name.displayName === "Dana");
+  expect(leftover?.confidence).toBe("ambiguous");
+  expect(leftover?.suggested).toBeNull();
+  expect(leftover?.alternatives.map((item) => item.displayName)).toEqual([
+    "Dana Cohen",
+  ]);
+});
+
+test("does not prefix-match a short name onto a longer one", () => {
+  const names = parseNameList("Dan");
+  const rows = matchNameList(names, [
+    person({ displayName: "Dana Levi", givenName: "Dana", familyName: "Levi" }),
+  ]);
+  expect(rows[0]?.confidence).toBe("none");
+  expect(rows[0]?.suggested).toBeNull();
+});
+
+test("marks two contacts with the same full name as ambiguous", () => {
+  const names = parseNameList("Dana Levi");
+  const rows = matchNameList(names, [
+    person({
+      contactId: "a",
+      displayName: "Dana Levi",
+      givenName: "Dana",
+      familyName: "Levi",
+    }),
+    person({
+      contactId: "b",
+      displayName: "Dana Levi",
+      givenName: "Dana",
+      familyName: "Levi",
+    }),
+  ]);
+  expect(rows[0]?.confidence).toBe("ambiguous");
+  expect(rows[0]?.suggested).toBeNull();
+  expect(rows[0]?.alternatives).toHaveLength(2);
+});
+
+test("does not reuse a unique given-name suggestion on a second row", () => {
+  const names = parseNameList("Dana\nDana");
+  const rows = matchNameList(names, [
+    person({ displayName: "Dana Levi", givenName: "Dana", familyName: "Levi" }),
+  ]);
+  expect(rows[0]?.confidence).toBe("unique_given");
+  expect(rows[1]?.confidence).toBe("none");
 });

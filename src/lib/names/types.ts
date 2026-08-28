@@ -6,6 +6,16 @@ export type ParsedName = {
   allocatedSeats: number;
 };
 
+export type SkippedNameLine = {
+  raw: string;
+  reason: "heading" | "note";
+};
+
+export type ParsedNameList = {
+  names: ParsedName[];
+  skipped: SkippedNameLine[];
+};
+
 export type NameListConfidence = "exact" | "unique_given" | "ambiguous" | "none";
 
 export type NameListCandidate = {
@@ -47,4 +57,4 @@ export type NameListDecision =
       allocatedSeats: number;
     }
   | { kind: "skip" }
-  | { kind: "already_invited" };
+  | { kind: "already_invited"; contactId?: string };

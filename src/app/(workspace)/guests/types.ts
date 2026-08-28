@@ -14,6 +14,7 @@ export type PersonRow = {
   heuristicTags: string[];
   pipelineStatus: PipelineStatus;
   side: GuestSide | null;
+  importId: string | null;
   allocatedSeats: number | null;
   plusOnesAllowed: number | null;
 };

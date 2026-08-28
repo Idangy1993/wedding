@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseNameList } from "@/lib/names/parse";
+import { parseNameList, parseNameListDetailed } from "@/lib/names/parse";
 
 test("splits names on newlines", () => {
   const parsed = parseNameList("Dana Levi\nAmit\nYossi Cohen");
@@ -79,4 +79,44 @@ test("reads a name-column CSV", () => {
 test("skips empty lines and phone-like names", () => {
   const parsed = parseNameList("Dana Levi\n\n052-111-2233\nAmit");
   expect(parsed.map((row) => row.displayName)).toEqual(["Dana Levi", "Amit"]);
+});
+
+test("skips section titles that are not names", () => {
+  const parsed = parseNameListDetailed(
+    "Family\nDana Levi\nMom's side:\nAmit\nFriends\nYossi Cohen\nצד כלה\nדנה לוי",
+  );
+  expect(parsed.names.map((row) => row.displayName)).toEqual([
+    "Dana Levi",
+    "Amit",
+    "Yossi Cohen",
+    "דנה לוי",
+  ]);
+  expect(parsed.skipped.map((row) => row.raw)).toEqual([
+    "Family",
+    "Mom's side:",
+    "Friends",
+    "צד כלה",
+  ]);
+});
+
+test("skips family-and-friends headings without splitting them into people", () => {
+  const parsed = parseNameListDetailed("Friends and family\nDana Levi");
+  expect(parsed.names.map((row) => row.displayName)).toEqual(["Dana Levi"]);
+  expect(parsed.skipped[0]?.reason).toBe("heading");
+});
+
+test("keeps a named family group as a person row", () => {
+  const parsed = parseNameList("Cohen family\nמשפחת לוי");
+  expect(parsed.map((row) => row.displayName)).toEqual([
+    "Cohen family",
+    "משפחת לוי",
+  ]);
+});
+
+test("skips note sentences that are not names", () => {
+  const parsed = parseNameListDetailed(
+    "Please add anyone from the office who might come\nDana Levi",
+  );
+  expect(parsed.names.map((row) => row.displayName)).toEqual(["Dana Levi"]);
+  expect(parsed.skipped[0]?.reason).toBe("note");
 });

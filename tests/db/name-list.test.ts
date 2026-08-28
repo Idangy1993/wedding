@@ -70,6 +70,7 @@ test("confirmNameList invites matches, adds names, and skips the rest", async ()
   const result = await confirmNameList(prisma, {
     weddingId: wedding.id,
     side: GuestSide.PARTNER_B,
+    nickname: "Mom’s list",
     decisions: [
       { kind: "match", contactId: matched.id },
       {
@@ -84,12 +85,13 @@ test("confirmNameList invites matches, adds names, and skips the rest", async ()
     ],
   });
 
-  expect(result).toEqual({
-    invitedCount: 1,
-    addedCount: 1,
-    skippedCount: 1,
-    alreadyInvitedCount: 1,
-  });
+  expect(result.invitedCount).toBe(1);
+  expect(result.addedCount).toBe(1);
+  expect(result.skippedCount).toBe(1);
+  expect(result.alreadyInvitedCount).toBe(1);
+  expect(result.importId).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+  );
 
   const hila = await prisma.guest.findFirst({
     where: { contactId: matched.id },
@@ -100,7 +102,7 @@ test("confirmNameList invites matches, adds names, and skips the rest", async ()
   const added = await prisma.guest.findFirst({
     where: { weddingId: wedding.id, displayName: "Aunt Shira" },
   });
-  expect(added?.contactId).toBeNull();
+  expect(added?.contactId).toBeTruthy();
   expect(added?.pipelineStatus).toBe(PipelineStatus.INVITE);
   expect(added?.side).toBe(GuestSide.PARTNER_B);
 

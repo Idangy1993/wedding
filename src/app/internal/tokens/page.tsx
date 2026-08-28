@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BrandLockup, PRODUCT_NAME } from "@/components/brand-mark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,11 +19,11 @@ export default function TokensPage() {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-12 px-6 py-16">
       <header className="flex flex-col gap-3">
-        <Link href="/guests" className="text-[15px] font-medium tracking-tight text-ink">
-          Vows
+        <Link href="/guests" aria-label={PRODUCT_NAME}>
+          <BrandLockup />
         </Link>
-        <h1 className="text-[32px] font-medium leading-tight tracking-tight">
-          Studio tokens
+        <h1 className="font-display text-[40px] italic leading-[0.95] tracking-tight md:text-[52px]">
+          Can’t Sit tokens
         </h1>
         <p className="max-w-md text-[15px] leading-6 text-ink-muted">
           Internal preview only. Couple workspace language — not the guest ceremony.
@@ -37,7 +38,7 @@ export default function TokensPage() {
           <Swatch name="Ink" className="bg-ink" />
           <Swatch name="Muted" className="bg-ink-muted" />
           <Swatch name="Rule" className="bg-rule" />
-          <Swatch name="Oxide" className="bg-oxide" />
+          <Swatch name="Pulse (lipstick)" className="bg-oxide" />
           <Swatch name="Success" className="bg-success" />
           <Swatch name="Danger" className="bg-danger" />
         </div>
@@ -47,8 +48,11 @@ export default function TokensPage() {
 
       <section className="flex flex-col gap-4">
         <h2 className="text-sm text-ink-muted">Type</h2>
-        <p className="text-[32px] font-medium leading-tight tracking-tight">
-          Page title 32 / medium
+        <p className="font-display text-[40px] italic leading-[0.95] tracking-tight md:text-[52px]">
+          You can’t sit with us.
+        </p>
+        <p className="text-[11px] font-medium uppercase tracking-[0.22em] text-oxide">
+          Eyebrow 11 / lipstick
         </p>
         <p className="text-[15px] leading-6 text-ink">
           Body 15 / 24 — invited, seated, confirmed.

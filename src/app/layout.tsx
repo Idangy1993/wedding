@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist } from "next/font/google";
+import { Fraunces, Geist } from "next/font/google";
 import "./globals.css";
 
 const geist = Geist({
@@ -8,8 +8,15 @@ const geist = Geist({
   display: "swap",
 });
 
+const fraunces = Fraunces({
+  variable: "--font-fraunces",
+  subsets: ["latin"],
+  display: "swap",
+  style: "italic",
+});
+
 export const metadata: Metadata = {
-  title: "Vows",
+  title: "You can’t sit with us",
   description: "Guest list, invitations, and RSVPs — in one place.",
 };
 
@@ -17,12 +24,15 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#F4F3EF",
+  themeColor: "#F6F0E8",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geist.variable} h-full antialiased`}>
+    <html
+      lang="en"
+      className={`${geist.variable} ${fraunces.variable} h-full antialiased`}
+    >
       <body className="min-h-full bg-canvas font-sans text-ink">
         <a
           href="#main"

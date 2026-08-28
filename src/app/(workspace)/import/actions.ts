@@ -2,14 +2,18 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { parseListSide, parseNickname } from "@/lib/contacts/import-label";
+import { parseListSide, parseNickname, parseImportId } from "@/lib/contacts/import-label";
 import { previewContactFile } from "@/lib/contacts/preview-import";
 import type { PreviewImportResult } from "@/lib/contacts/preview-import";
 import { saveContactImport } from "@/lib/contacts/save-import";
+import {
+  deleteImportedList,
+  renameImportedList,
+} from "@/lib/contacts/imported-lists";
 import { prisma } from "@/lib/db";
 import { getCurrentWedding } from "@/lib/wedding";
 import { matchNameList, toCandidate } from "@/lib/names/match";
-import { parseNameList } from "@/lib/names/parse";
+import { parseNameListDetailed } from "@/lib/names/parse";
 import { confirmNameList } from "@/lib/people/assign";
 import { isAssignableSide } from "@/lib/people/sides";
 import { PipelineStatus } from "@prisma/client";
@@ -128,7 +132,7 @@ export async function confirmImportAction(
           ? "partner_b"
           : "shared";
     redirect(
-      `/guests?side=unassigned&list=${listQuery}&added=${result.createdCount + result.mergedCount}&from=import`,
+      `/guests?side=unassigned&list=${listQuery}&import=${result.importId}&added=${result.createdCount + result.mergedCount}&from=import`,
     );
   } catch (error) {
     const message =
@@ -145,6 +149,8 @@ export type NameListPreviewState =
       rows: NameListMatchRow[];
       directory: NameListCandidate[];
       parsedCount: number;
+      skippedCount: number;
+      skippedLabels: string[];
     }
   | { ok: false; message: string };
 
@@ -229,7 +235,13 @@ function parseNameListDecisions(raw: string): NameListDecision[] {
       continue;
     }
     if (row.kind === "already_invited") {
-      decisions.push({ kind: "already_invited" });
+      decisions.push({
+        kind: "already_invited",
+        contactId:
+          typeof row.contactId === "string" && row.contactId
+            ? row.contactId
+            : undefined,
+      });
       continue;
     }
     if (row.kind === "match" && typeof row.contactId === "string" && row.contactId) {
@@ -278,9 +290,16 @@ export async function previewNameListAction(
     return { ok: false, message: "That list is larger than 2 MB." };
   }
 
-  const names = parseNameList(text);
+  const parsed = parseNameListDetailed(text);
+  const names = parsed.names;
   if (names.length === 0) {
-    return { ok: false, message: "No names in that list." };
+    return {
+      ok: false,
+      message:
+        parsed.skipped.length > 0
+          ? "Those lines look like headings or notes, not names."
+          : "No names in that list.",
+    };
   }
   if (names.length > MAX_NAMES) {
     return { ok: false, message: `Lists can have at most ${MAX_NAMES} names.` };
@@ -288,11 +307,16 @@ export async function previewNameListAction(
 
   const people = await loadNameListPeople(wedding.id);
   const rows = matchNameList(names, people);
+  const skippedLabels = [
+    ...new Set(parsed.skipped.map((line) => line.raw)),
+  ].slice(0, 6);
   return {
     ok: true,
     rows,
     directory: people.map(toCandidate),
     parsedCount: names.length,
+    skippedCount: parsed.skipped.length,
+    skippedLabels,
   };
 }
 
@@ -310,6 +334,13 @@ export async function confirmNameListAction(
     return { ok: false, message: "Pick whose list this is." };
   }
 
+  const nickname = parseNickname(String(formData.get("nickname") ?? ""));
+  if (!nickname) {
+    return { ok: false, message: "Name this list (1–40 characters)." };
+  }
+
+  let invited = 0;
+  let importId = "";
   try {
     const decisions = parseNameListDecisions(
       String(formData.get("decisions") ?? ""),
@@ -317,16 +348,72 @@ export async function confirmNameListAction(
     const result = await confirmNameList(prisma, {
       weddingId: wedding.id,
       side: listSide,
+      nickname,
       decisions,
     });
+    invited = result.invitedCount + result.addedCount;
+    importId = result.importId;
     revalidatePath("/guests");
     revalidatePath("/import");
-    redirect(
-      `/guests?side=invite&added=${result.invitedCount + result.addedCount}&from=names`,
-    );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Could not invite those people.";
+    return { ok: false, message };
+  }
+  redirect(`/guests?side=invite&import=${importId}&added=${invited}&from=names`);
+}
+
+export type ListManageState = { ok: true } | { ok: false; message: string };
+
+export async function renameImportedListAction(
+  formData: FormData,
+): Promise<ListManageState> {
+  const wedding = await getCurrentWedding();
+  if (!wedding) {
+    return { ok: false, message: "No wedding found. Seed the database first." };
+  }
+  const importId = parseImportId(String(formData.get("importId") ?? ""));
+  if (!importId) {
+    return { ok: false, message: "List not found." };
+  }
+  try {
+    await renameImportedList(prisma, {
+      weddingId: wedding.id,
+      importId,
+      nickname: String(formData.get("nickname") ?? ""),
+    });
+    revalidatePath("/guests");
+    revalidatePath("/import");
+    return { ok: true };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Could not rename that list.";
+    return { ok: false, message };
+  }
+}
+
+export async function deleteImportedListAction(
+  formData: FormData,
+): Promise<ListManageState> {
+  const wedding = await getCurrentWedding();
+  if (!wedding) {
+    return { ok: false, message: "No wedding found. Seed the database first." };
+  }
+  const importId = parseImportId(String(formData.get("importId") ?? ""));
+  if (!importId) {
+    return { ok: false, message: "List not found." };
+  }
+  try {
+    await deleteImportedList(prisma, {
+      weddingId: wedding.id,
+      importId,
+    });
+    revalidatePath("/guests");
+    revalidatePath("/import");
+    return { ok: true };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Could not remove that list.";
     return { ok: false, message };
   }
 }
