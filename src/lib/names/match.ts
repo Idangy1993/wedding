@@ -1,0 +1,222 @@
+import { foldName } from "@/lib/contacts/fingerprint";
+import { displayPhone } from "@/lib/pipeline";
+import { splitGivenFamily } from "@/lib/names/parse";
+import type {
+  NameListCandidate,
+  NameListConfidence,
+  NameListMatchRow,
+  NameListPerson,
+  ParsedName,
+} from "@/lib/names/types";
+
+type IndexedPerson = NameListCandidate & {
+  foldedFull: string;
+  foldedGiven: string | null;
+  foldedFamily: string | null;
+  tokens: string[];
+};
+
+function tokensOf(value: string): string[] {
+  return value
+    .split(/\s+/)
+    .map((part) => foldName(part))
+    .filter(Boolean);
+}
+
+function personKey(person: NameListPerson): string {
+  return person.contactId ?? `guest:${person.guestId ?? person.displayName}`;
+}
+
+export function toCandidate(person: NameListPerson): NameListCandidate {
+  return {
+    key: personKey(person),
+    contactId: person.contactId,
+    guestId: person.guestId,
+    displayName: person.displayName,
+    phone: displayPhone(person),
+    alreadyInvited: person.alreadyInvited,
+  };
+}
+
+function indexPerson(person: NameListPerson): IndexedPerson {
+  const split = splitGivenFamily(person.displayName);
+  const given = person.givenName?.trim() || split.givenName;
+  const family = person.familyName?.trim() || split.familyName;
+  const foldedGiven = given ? foldName(given) : null;
+  const foldedFamily = family ? foldName(family) : null;
+  return {
+    ...toCandidate(person),
+    foldedFull: foldName(person.displayName),
+    foldedGiven: foldedGiven || null,
+    foldedFamily: foldedFamily || null,
+    tokens: tokensOf(person.displayName),
+  };
+}
+
+function pairKey(given: string | null, family: string | null): string | null {
+  if (!given || !family) {
+    return null;
+  }
+  return `${family}|${given}`;
+}
+
+function isExact(name: ParsedName, person: IndexedPerson): boolean {
+  const folded = foldName(name.displayName);
+  if (folded && folded === person.foldedFull) {
+    return true;
+  }
+  const nameGiven = name.givenName ? foldName(name.givenName) : null;
+  const nameFamily = name.familyName ? foldName(name.familyName) : null;
+  const namePair = pairKey(nameGiven, nameFamily);
+  const personPair = pairKey(person.foldedGiven, person.foldedFamily);
+  if (namePair && personPair && namePair === personPair) {
+    return true;
+  }
+  if (namePair && personPair) {
+    const swapped = pairKey(nameFamily, nameGiven);
+    if (swapped && swapped === personPair) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isGivenOrPrefix(name: ParsedName, person: IndexedPerson): boolean {
+  const folded = foldName(name.displayName);
+  const nameGiven = name.givenName ? foldName(name.givenName) : folded;
+  const nameFamily = name.familyName ? foldName(name.familyName) : null;
+  const singleToken = !name.familyName || name.givenName === name.displayName;
+
+  if (nameFamily && !name.givenName) {
+    return Boolean(person.foldedFamily && person.foldedFamily === nameFamily);
+  }
+
+  if (singleToken && nameGiven) {
+    if (person.foldedGiven && person.foldedGiven === nameGiven) {
+      return true;
+    }
+    if (person.tokens[0] && person.tokens[0] === nameGiven) {
+      return true;
+    }
+    if (folded.length >= 2 && person.foldedFull.startsWith(folded)) {
+      return true;
+    }
+  }
+
+  const nameTokens = tokensOf(name.displayName);
+  if (
+    nameTokens.length > 0 &&
+    nameTokens.every((token) => person.tokens.includes(token))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function uniqueHits(
+  name: ParsedName,
+  available: IndexedPerson[],
+  predicate: (name: ParsedName, person: IndexedPerson) => boolean,
+): IndexedPerson[] {
+  return available.filter((person) => predicate(name, person));
+}
+
+function rowOf(
+  index: number,
+  name: ParsedName,
+  confidence: NameListConfidence,
+  hits: IndexedPerson[],
+): NameListMatchRow {
+  const suggested = hits.length === 1 ? hits[0] : null;
+  return {
+    index,
+    name,
+    confidence,
+    suggested: suggested
+      ? {
+          key: suggested.key,
+          contactId: suggested.contactId,
+          guestId: suggested.guestId,
+          displayName: suggested.displayName,
+          phone: suggested.phone,
+          alreadyInvited: suggested.alreadyInvited,
+        }
+      : null,
+    alternatives: hits.map((hit) => ({
+      key: hit.key,
+      contactId: hit.contactId,
+      guestId: hit.guestId,
+      displayName: hit.displayName,
+      phone: hit.phone,
+      alreadyInvited: hit.alreadyInvited,
+    })),
+  };
+}
+
+export function matchNameList(
+  names: ParsedName[],
+  people: NameListPerson[],
+): NameListMatchRow[] {
+  const indexed = people.map(indexPerson);
+  const claimed = new Set<string>();
+  const rows: Array<NameListMatchRow | null> = names.map(() => null);
+
+  function available(): IndexedPerson[] {
+    return indexed.filter((person) => !claimed.has(person.key));
+  }
+
+  function claim(index: number, name: ParsedName, hits: IndexedPerson[], confidence: NameListConfidence) {
+    const hit = hits[0];
+    if (hit && hits.length === 1) {
+      claimed.add(hit.key);
+    }
+    rows[index] = rowOf(index, name, confidence, hits);
+  }
+
+  names.forEach((name, index) => {
+    const hits = uniqueHits(name, available(), isExact);
+    if (hits.length === 1) {
+      claim(index, name, hits, "exact");
+    } else if (hits.length > 1) {
+      rows[index] = rowOf(index, name, "ambiguous", hits);
+    }
+  });
+
+  names.forEach((name, index) => {
+    if (rows[index]) {
+      return;
+    }
+    const hits = uniqueHits(name, available(), isGivenOrPrefix);
+    if (hits.length === 1) {
+      claim(index, name, hits, "unique_given");
+    } else if (hits.length > 1) {
+      rows[index] = rowOf(index, name, "ambiguous", hits);
+    } else {
+      rows[index] = rowOf(index, name, "none", []);
+    }
+  });
+
+  return rows.map((row, index) => {
+    if (row) {
+      return row;
+    }
+    return rowOf(index, names[index]!, "none", []);
+  });
+}
+
+export function filterDirectory(
+  query: string,
+  directory: NameListCandidate[],
+  claimedKeys: Set<string>,
+): NameListCandidate[] {
+  const folded = foldName(query.trim());
+  return directory.filter((person) => {
+    if (claimedKeys.has(person.key)) {
+      return false;
+    }
+    if (!folded) {
+      return true;
+    }
+    return foldName(person.displayName).includes(folded);
+  });
+}

@@ -1,0 +1,401 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ImportSource {
+  VCF
+  GOOGLE_CSV
+  OUTLOOK_CSV
+  MANUAL
+}
+
+enum PipelineStatus {
+  INBOX
+  INVITE
+  MAYBE
+  EXCLUDE
+}
+
+enum RsvpStatus {
+  NOT_SENT
+  PENDING
+  ATTENDING
+  DECLINED
+  MAYBE
+}
+
+enum ArrivalStatus {
+  NONE
+  EXPECTED
+  CHECKED_IN
+  NO_SHOW
+}
+
+enum GuestSide {
+  PARTNER_A
+  PARTNER_B
+  SHARED
+  VENDOR
+}
+
+enum MealKind {
+  MEAT
+  FISH
+  VEGETARIAN
+  VEGAN
+  KIDS
+  OTHER
+}
+
+enum MessageChannel {
+  SMS
+  WHATSAPP
+  EMAIL
+}
+
+enum DispatchStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+}
+
+enum TagKind {
+  SYSTEM
+  CUSTOM
+}
+
+enum TableShape {
+  ROUND
+  RECTANGLE
+  CUSTOM
+}
+
+enum CheckInMethod {
+  QR
+  MANUAL
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+model Wedding {
+  id                    String   @id @default(uuid()) @db.Uuid
+  ownerId               String   @map("owner_id") @db.Uuid
+  title                 String
+  partnerAName          String   @map("partner_a_name")
+  partnerBName          String   @map("partner_b_name")
+  eventAt               DateTime @map("event_at")
+  timezone              String   @default("Asia/Jerusalem")
+  venueName             String?  @map("venue_name")
+  venueAddress          String?  @map("venue_address")
+  venueLat              Float?   @map("venue_lat")
+  venueLng              Float?   @map("venue_lng")
+  locale                String   @default("he")
+  currency              String   @default("ILS")
+  venueCapacity         Int?     @map("venue_capacity")
+  budgetPerGuest        Decimal? @map("budget_per_guest") @db.Decimal(10, 2)
+  totalBudget           Decimal? @map("total_budget") @db.Decimal(12, 2)
+  themeJson             Json?    @map("theme_json")
+  calendarTitle         String?  @map("calendar_title")
+  calendarDescription   String?  @map("calendar_description")
+  planDocUrl            String?  @map("plan_doc_url")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  imports     ContactImport[]
+  contacts    Contact[]
+  guests      Guest[]
+  households  Household[]
+  tags        Tag[]
+  mealOptions MealOption[]
+  tables      Table[]
+  templates   MessageTemplate[]
+  dispatches  DispatchLog[]
+  tasks       PlanningTask[]
+
+  @@index([ownerId])
+  @@map("weddings")
+}
+
+model ContactImport {
+  id             String       @id @default(uuid()) @db.Uuid
+  weddingId      String       @map("wedding_id") @db.Uuid
+  wedding        Wedding      @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  source         ImportSource
+  filename       String
+  fileHash       String       @map("file_hash")
+  rowCount       Int          @default(0) @map("row_count")
+  createdCount   Int          @default(0) @map("created_count")
+  duplicateCount Int          @default(0) @map("duplicate_count")
+  errorCount     Int          @default(0) @map("error_count")
+  nickname       String       @default("")
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  contacts Contact[]
+
+  @@index([weddingId])
+  @@map("contact_imports")
+}
+
+model Contact {
+  id              String          @id @default(uuid()) @db.Uuid
+  weddingId       String          @map("wedding_id") @db.Uuid
+  wedding         Wedding         @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  importId        String?         @map("import_id") @db.Uuid
+  import          ContactImport?  @relation(fields: [importId], references: [id], onDelete: SetNull)
+  fullName        String          @map("full_name")
+  givenName       String?         @map("given_name")
+  familyName      String?         @map("family_name")
+  organization    String?
+  note            String?
+  emails          String[]        @default([])
+  phonesOriginal  String[]        @default([]) @map("phones_original")
+  phonesE164      String[]        @default([]) @map("phones_e164")
+  heuristicTags   String[]        @default([]) @map("heuristic_tags")
+  fingerprint     String
+  pipelineStatus  PipelineStatus  @default(INBOX) @map("pipeline_status")
+  rawJson         Json?           @map("raw_json")
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  guest Guest?
+
+  @@unique([weddingId, fingerprint])
+  @@index([weddingId, pipelineStatus])
+  @@map("contacts")
+}
+
+model Household {
+  id             String   @id @default(uuid()) @db.Uuid
+  weddingId      String   @map("wedding_id") @db.Uuid
+  wedding        Wedding  @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  name           String
+  allocatedSeats Int      @default(1) @map("allocated_seats")
+  address        String?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  guests Guest[]
+
+  @@index([weddingId])
+  @@map("households")
+}
+
+model Guest {
+  id               String         @id @default(uuid()) @db.Uuid
+  weddingId        String         @map("wedding_id") @db.Uuid
+  wedding          Wedding        @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  contactId        String?        @unique @map("contact_id") @db.Uuid
+  contact          Contact?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  householdId      String?        @map("household_id") @db.Uuid
+  household        Household?     @relation(fields: [householdId], references: [id], onDelete: SetNull)
+  tableId          String?        @map("table_id") @db.Uuid
+  table            Table?         @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  displayName      String         @map("display_name")
+  givenName        String?        @map("given_name")
+  familyName       String?        @map("family_name")
+  phoneE164        String?        @map("phone_e164")
+  email            String?
+  side             GuestSide      @default(SHARED)
+  allocatedSeats   Int            @default(1) @map("allocated_seats")
+  plusOnesAllowed  Int            @default(0) @map("plus_ones_allowed")
+  pipelineStatus   PipelineStatus @default(INVITE) @map("pipeline_status")
+  rsvpStatus       RsvpStatus     @default(NOT_SENT) @map("rsvp_status")
+  arrivalStatus    ArrivalStatus  @default(NONE) @map("arrival_status")
+  rsvpToken        String         @unique @map("rsvp_token")
+  dietaryNotes     String?        @map("dietary_notes")
+  notes            String?
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  tags           GuestTag[]
+  rsvpResponses  RsvpResponse[]
+  seatAssignment SeatAssignment?
+  dispatches     DispatchLog[]
+  checkIns       CheckInEvent[]
+
+  @@index([weddingId, pipelineStatus])
+  @@index([weddingId, rsvpStatus])
+  @@index([phoneE164])
+  @@map("guests")
+}
+
+model Tag {
+  id        String   @id @default(uuid()) @db.Uuid
+  weddingId String   @map("wedding_id") @db.Uuid
+  wedding   Wedding  @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  slug      String
+  name      String
+  color     String
+  kind      TagKind  @default(CUSTOM)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  guests GuestTag[]
+
+  @@unique([weddingId, slug])
+  @@map("tags")
+}
+
+model GuestTag {
+  guestId String @map("guest_id") @db.Uuid
+  tagId   String @map("tag_id") @db.Uuid
+  guest   Guest  @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  tag     Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([guestId, tagId])
+  @@map("guest_tags")
+}
+
+model MealOption {
+  id          String   @id @default(uuid()) @db.Uuid
+  weddingId   String   @map("wedding_id") @db.Uuid
+  wedding     Wedding  @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  kind        MealKind
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  selections MealSelection[]
+
+  @@index([weddingId])
+  @@map("meal_options")
+}
+
+model RsvpResponse {
+  id          String   @id @default(uuid()) @db.Uuid
+  guestId     String   @map("guest_id") @db.Uuid
+  guest       Guest    @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  attending   Boolean
+  headcount   Int
+  message     String?
+  userAgent   String?  @map("user_agent")
+  respondedAt DateTime @default(now()) @map("responded_at")
+
+  meals MealSelection[]
+
+  @@index([guestId])
+  @@map("rsvp_responses")
+}
+
+model MealSelection {
+  id             String       @id @default(uuid()) @db.Uuid
+  rsvpResponseId String       @map("rsvp_response_id") @db.Uuid
+  rsvpResponse   RsvpResponse @relation(fields: [rsvpResponseId], references: [id], onDelete: Cascade)
+  mealOptionId   String       @map("meal_option_id") @db.Uuid
+  mealOption     MealOption   @relation(fields: [mealOptionId], references: [id], onDelete: Cascade)
+  quantity       Int
+  guestLabel     String?      @map("guest_label")
+
+  @@index([rsvpResponseId])
+  @@map("meal_selections")
+}
+
+model Table {
+  id        String     @id @default(uuid()) @db.Uuid
+  weddingId String     @map("wedding_id") @db.Uuid
+  wedding   Wedding    @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  name      String
+  capacity  Int
+  shape     TableShape @default(ROUND)
+  posX      Float?     @map("pos_x")
+  posY      Float?     @map("pos_y")
+  sortOrder Int        @default(0) @map("sort_order")
+  createdAt DateTime   @default(now()) @map("created_at")
+  updatedAt DateTime   @updatedAt @map("updated_at")
+
+  guests      Guest[]
+  assignments SeatAssignment[]
+
+  @@index([weddingId])
+  @@map("tables")
+}
+
+model SeatAssignment {
+  id        String @id @default(uuid()) @db.Uuid
+  tableId   String @map("table_id") @db.Uuid
+  table     Table  @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  guestId   String @unique @map("guest_id") @db.Uuid
+  guest     Guest  @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  seatIndex Int?   @map("seat_index")
+
+  @@map("seat_assignments")
+}
+
+model MessageTemplate {
+  id        String         @id @default(uuid()) @db.Uuid
+  weddingId String         @map("wedding_id") @db.Uuid
+  wedding   Wedding        @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  name      String
+  channel   MessageChannel
+  body      String
+  isDefault Boolean        @default(false) @map("is_default")
+  createdAt DateTime       @default(now()) @map("created_at")
+  updatedAt DateTime       @updatedAt @map("updated_at")
+
+  dispatches DispatchLog[]
+
+  @@index([weddingId])
+  @@map("message_templates")
+}
+
+model DispatchLog {
+  id                String          @id @default(uuid()) @db.Uuid
+  weddingId         String          @map("wedding_id") @db.Uuid
+  wedding           Wedding         @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  guestId           String          @map("guest_id") @db.Uuid
+  guest             Guest           @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  templateId        String?         @map("template_id") @db.Uuid
+  template          MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  channel           MessageChannel
+  toAddress         String          @map("to_address")
+  bodyRendered      String          @map("body_rendered")
+  status            DispatchStatus
+  providerMessageId String?         @map("provider_message_id")
+  error             String?
+  sentAt            DateTime?       @map("sent_at")
+  createdAt         DateTime        @default(now()) @map("created_at")
+
+  @@index([guestId])
+  @@index([weddingId])
+  @@map("dispatch_logs")
+}
+
+model CheckInEvent {
+  id          String         @id @default(uuid()) @db.Uuid
+  guestId     String         @map("guest_id") @db.Uuid
+  guest       Guest          @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  checkedInAt DateTime       @default(now()) @map("checked_in_at")
+  method      CheckInMethod  @default(MANUAL)
+  notes       String?
+
+  @@index([guestId])
+  @@map("check_in_events")
+}
+
+model PlanningTask {
+  id        String     @id @default(uuid()) @db.Uuid
+  weddingId String     @map("wedding_id") @db.Uuid
+  wedding   Wedding    @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  title     String
+  status    TaskStatus @default(TODO)
+  owner     GuestSide  @default(SHARED)
+  sortOrder Int        @default(0) @map("sort_order")
+  notes     String?
+  category  String?
+  dueAt     DateTime?  @map("due_at")
+  createdAt DateTime   @default(now()) @map("created_at")
+  updatedAt DateTime   @updatedAt @map("updated_at")
+
+  @@index([weddingId, status, sortOrder])
+  @@map("planning_tasks")
+}

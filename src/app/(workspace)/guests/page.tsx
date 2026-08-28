@@ -1,0 +1,371 @@
+import { GuestSide, PipelineStatus } from "@prisma/client";
+import { GuestWorkspace } from "@/app/(workspace)/guests/guest-workspace";
+import type { OwnerCounts, PersonRow } from "@/app/(workspace)/guests/types";
+import { personDisplayName } from "@/lib/contacts/assemble";
+import {
+  listOwnerMatches,
+  listTagsForPerson,
+  parseListOwner,
+  sideFromListTags,
+} from "@/lib/contacts/import-label";
+import { prisma } from "@/lib/db";
+import { parseSideFilter, peopleFilterLabel } from "@/lib/people/sides";
+import { togetherCount } from "@/lib/people/assign";
+import { getCurrentWedding } from "@/lib/wedding";
+
+function matchesQuery(person: PersonRow, query: string): boolean {
+  if (!query) {
+    return true;
+  }
+  const haystack = [
+    person.displayName,
+    person.organization ?? "",
+    person.note ?? "",
+    ...person.emails,
+    ...person.phonesE164,
+    ...person.phonesOriginal,
+    ...person.heuristicTags,
+  ]
+    .join(" ")
+    .toLowerCase();
+  return haystack.includes(query.toLowerCase());
+}
+
+export default async function GuestsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    side?: string;
+    list?: string;
+    status?: string;
+    q?: string;
+    person?: string;
+    added?: string;
+    from?: string;
+  }>;
+}) {
+  const params = await searchParams;
+  const sideFilter = parseSideFilter(params.side, params.status);
+  const listOwner = parseListOwner(params.list);
+  const query = params.q?.trim() ?? "";
+  const selectedId = params.person ?? null;
+  const addedCount = Number.parseInt(params.added ?? "", 10);
+  const added = Number.isFinite(addedCount) && addedCount >= 0 ? addedCount : 0;
+  const fromImport = params.from === "import";
+  const wedding = await getCurrentWedding();
+
+  if (!wedding) {
+    return (
+      <main id="main" className="px-6 py-10 md:px-10">
+        <h1 className="text-2xl font-medium leading-tight tracking-tight md:text-[32px]">
+          People
+        </h1>
+        <p className="mt-4 max-w-md text-[15px] leading-6 text-ink-muted">
+          No wedding found. Seed the database first.
+        </p>
+      </main>
+    );
+  }
+
+  const [inbox, invited, maybe, trashContacts, trashGuests] = await Promise.all(
+    [
+      prisma.contact.findMany({
+        where: {
+          weddingId: wedding.id,
+          pipelineStatus: PipelineStatus.INBOX,
+        },
+        orderBy: { fullName: "asc" },
+        select: {
+          id: true,
+          fullName: true,
+          phonesE164: true,
+          phonesOriginal: true,
+          emails: true,
+          organization: true,
+          note: true,
+          heuristicTags: true,
+          pipelineStatus: true,
+        },
+      }),
+      prisma.guest.findMany({
+        where: {
+          weddingId: wedding.id,
+          pipelineStatus: PipelineStatus.INVITE,
+        },
+        orderBy: { displayName: "asc" },
+        select: {
+          id: true,
+          contactId: true,
+          displayName: true,
+          phoneE164: true,
+          email: true,
+          notes: true,
+          pipelineStatus: true,
+          side: true,
+          allocatedSeats: true,
+          plusOnesAllowed: true,
+          contact: {
+            select: {
+              phonesE164: true,
+              phonesOriginal: true,
+              emails: true,
+              organization: true,
+              heuristicTags: true,
+            },
+          },
+        },
+      }),
+      prisma.guest.findMany({
+        where: {
+          weddingId: wedding.id,
+          pipelineStatus: PipelineStatus.MAYBE,
+        },
+        orderBy: { displayName: "asc" },
+        select: {
+          id: true,
+          contactId: true,
+          displayName: true,
+          phoneE164: true,
+          email: true,
+          notes: true,
+          pipelineStatus: true,
+          side: true,
+          allocatedSeats: true,
+          plusOnesAllowed: true,
+          contact: {
+            select: {
+              phonesE164: true,
+              phonesOriginal: true,
+              emails: true,
+              organization: true,
+              heuristicTags: true,
+            },
+          },
+        },
+      }),
+      prisma.contact.findMany({
+        where: {
+          weddingId: wedding.id,
+          pipelineStatus: PipelineStatus.EXCLUDE,
+        },
+        orderBy: { fullName: "asc" },
+        select: {
+          id: true,
+          fullName: true,
+          phonesE164: true,
+          phonesOriginal: true,
+          emails: true,
+          organization: true,
+          note: true,
+          heuristicTags: true,
+          pipelineStatus: true,
+        },
+      }),
+      prisma.guest.findMany({
+        where: {
+          weddingId: wedding.id,
+          pipelineStatus: PipelineStatus.EXCLUDE,
+          contactId: null,
+        },
+        orderBy: { displayName: "asc" },
+        select: {
+          id: true,
+          contactId: true,
+          displayName: true,
+          phoneE164: true,
+          email: true,
+          notes: true,
+          pipelineStatus: true,
+          side: true,
+          allocatedSeats: true,
+          plusOnesAllowed: true,
+          contact: {
+            select: {
+              phonesE164: true,
+              phonesOriginal: true,
+              emails: true,
+              organization: true,
+              heuristicTags: true,
+            },
+          },
+        },
+      }),
+    ],
+  );
+
+  const unassigned: PersonRow[] = inbox.map((contact) => ({
+    kind: "contact",
+    id: contact.id,
+    contactId: contact.id,
+    guestId: null,
+    displayName: personDisplayName({
+      fullName: contact.fullName,
+      organization: contact.organization,
+      emails: contact.emails,
+    }),
+    phonesE164: contact.phonesE164,
+    phonesOriginal: contact.phonesOriginal,
+    emails: contact.emails,
+    organization: contact.organization,
+    note: contact.note,
+    heuristicTags: contact.heuristicTags,
+    pipelineStatus: contact.pipelineStatus,
+    side: sideFromListTags(contact.heuristicTags),
+    allocatedSeats: null,
+    plusOnesAllowed: null,
+  }));
+
+  function toGuestRow(
+    guest: (typeof invited)[number],
+  ): PersonRow {
+    return {
+      kind: "guest",
+      id: guest.id,
+      contactId: guest.contactId,
+      guestId: guest.id,
+      displayName: personDisplayName({
+        fullName: guest.displayName,
+        organization: guest.contact?.organization,
+        emails: guest.contact?.emails?.length
+          ? guest.contact.emails
+          : guest.email
+            ? [guest.email]
+            : [],
+      }),
+      phonesE164: guest.contact?.phonesE164?.length
+        ? guest.contact.phonesE164
+        : guest.phoneE164
+          ? [guest.phoneE164]
+          : [],
+      phonesOriginal: guest.contact?.phonesOriginal ?? [],
+      emails: guest.contact?.emails?.length
+        ? guest.contact.emails
+        : guest.email
+          ? [guest.email]
+          : [],
+      organization: guest.contact?.organization ?? null,
+      note: guest.notes,
+      heuristicTags: guest.contact?.heuristicTags ?? [],
+      pipelineStatus: guest.pipelineStatus,
+      side: guest.side,
+      allocatedSeats: guest.allocatedSeats,
+      plusOnesAllowed: guest.plusOnesAllowed,
+    };
+  }
+
+  const inviteRows = invited.map(toGuestRow);
+  const maybeRows = maybe.map(toGuestRow);
+  const liveGuests = [...inviteRows, ...maybeRows];
+  const trashRows: PersonRow[] = [
+    ...trashContacts.map((contact) => ({
+      kind: "contact" as const,
+      id: contact.id,
+      contactId: contact.id,
+      guestId: null,
+      displayName: personDisplayName({
+        fullName: contact.fullName,
+        organization: contact.organization,
+        emails: contact.emails,
+      }),
+      phonesE164: contact.phonesE164,
+      phonesOriginal: contact.phonesOriginal,
+      emails: contact.emails,
+      organization: contact.organization,
+      note: contact.note,
+      heuristicTags: contact.heuristicTags,
+      pipelineStatus: contact.pipelineStatus,
+      side: sideFromListTags(contact.heuristicTags),
+      allocatedSeats: null,
+      plusOnesAllowed: null,
+    })),
+    ...trashGuests.map(toGuestRow),
+  ];
+
+  const counts = togetherCount(
+    liveGuests.map((row) => ({ side: row.side ?? GuestSide.SHARED })),
+  );
+  const headcount = liveGuests
+    .filter((row) => row.side !== GuestSide.VENDOR)
+    .reduce((sum, row) => sum + (row.allocatedSeats ?? 0), 0);
+
+  let people: PersonRow[] = [];
+  if (sideFilter === "unassigned") {
+    people = unassigned;
+  } else if (sideFilter === "invite") {
+    people = inviteRows;
+  } else if (sideFilter === "maybe") {
+    people = maybeRows;
+  } else if (sideFilter === "trash") {
+    people = trashRows;
+  } else if (sideFilter === "partner_a") {
+    people = liveGuests.filter((row) => row.side === GuestSide.PARTNER_A);
+  } else if (sideFilter === "partner_b") {
+    people = liveGuests.filter((row) => row.side === GuestSide.PARTNER_B);
+  } else {
+    people = liveGuests.filter((row) => row.side !== GuestSide.VENDOR);
+  }
+  people = people.filter((person) => matchesQuery(person, query));
+
+  const ownerTags = (person: PersonRow) =>
+    listTagsForPerson(person.heuristicTags, person.side);
+
+  const ownerCounts: OwnerCounts = {
+    all: people.length,
+    partnerA: people.filter((row) =>
+      listOwnerMatches(ownerTags(row), "partner_a"),
+    ).length,
+    partnerB: people.filter((row) =>
+      listOwnerMatches(ownerTags(row), "partner_b"),
+    ).length,
+    shared: people.filter((row) =>
+      listOwnerMatches(ownerTags(row), "shared"),
+    ).length,
+  };
+  people = people.filter((person) =>
+    listOwnerMatches(ownerTags(person), listOwner),
+  );
+
+  const title =
+    sideFilter === "partner_a"
+      ? wedding.partnerAName
+      : sideFilter === "partner_b"
+        ? wedding.partnerBName
+        : sideFilter === "together"
+          ? "Together"
+          : peopleFilterLabel(sideFilter);
+
+  return (
+    <main id="main" className="px-4 py-6 md:px-10 md:py-10">
+      <div className="mb-6 flex flex-col gap-1 md:mb-8">
+        <h1 className="text-2xl font-medium leading-tight tracking-tight md:text-[32px]">
+          {title}
+        </h1>
+        <p className="text-sm text-ink-muted">
+          {wedding.partnerAName} & {wedding.partnerBName}
+        </p>
+      </div>
+      <GuestWorkspace
+        people={people}
+        sideFilter={sideFilter}
+        listOwner={listOwner}
+        query={query}
+        selectedId={selectedId}
+        partnerAName={wedding.partnerAName}
+        partnerBName={wedding.partnerBName}
+        addedCount={fromImport ? added : 0}
+        fromImport={fromImport}
+        ownerCounts={ownerCounts}
+        counts={{
+          unassigned: unassigned.length,
+          invite: inviteRows.length,
+          maybe: maybeRows.length,
+          trash: trashRows.length,
+          partnerA: counts.partnerA,
+          partnerB: counts.partnerB,
+          together: counts.together,
+          headcount,
+        }}
+      />
+    </main>
+  );
+}

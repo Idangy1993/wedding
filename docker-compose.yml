@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: vows-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vows
+      POSTGRES_PASSWORD: vows
+      POSTGRES_DB: vows
+    ports:
+      - "5432:5432"
+    volumes:
+      - vows_pg_data:/var/lib/postgresql/data
+      - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vows -d vows"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  vows_pg_data:

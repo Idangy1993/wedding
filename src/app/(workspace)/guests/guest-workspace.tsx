@@ -1,0 +1,1108 @@
+"use client";
+
+import { GuestSide, PipelineStatus } from "@prisma/client";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+} from "react";
+import {
+  excludeContactAction,
+  excludeGuestAction,
+  setPersonPipelineAction,
+  setPeopleListAction,
+  togglePersonTagAction,
+  triageContactAction,
+  bulkTriageAction,
+  undoPeopleAction,
+} from "@/app/(workspace)/guests/actions";
+import { PersonDrawer } from "@/app/(workspace)/guests/person-drawer";
+import {
+  PersonInviteToggles,
+  PersonListBadge,
+  PersonTagCapsules,
+} from "@/app/(workspace)/guests/person-row-labels";
+import type {
+  OwnerCounts,
+  PeopleCounts,
+  PersonRow,
+} from "@/app/(workspace)/guests/types";
+import { SwipeRow } from "@/components/swipe-row";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useIsMobile, usePrefersReducedMotion } from "@/lib/media";
+import {
+  listOwnerToQuery,
+  setListTag,
+  toggleTag,
+  type ListOwnerFilter,
+  type QuickTag,
+} from "@/lib/contacts/import-label";
+import { personRowToneClass } from "@/lib/people/labels";
+import {
+  PEOPLE_FILTERS,
+  peopleFilterLabel,
+  sideLabel,
+  sideToQuery,
+  type AssignableSide,
+  type SideFilter,
+} from "@/lib/people/sides";
+import { displayPhone } from "@/lib/pipeline";
+import { cn } from "@/lib/utils";
+
+type UndoSnapshot = {
+  contactId: string;
+  previousStatus: PipelineStatus;
+  createdGuestId: string | null;
+  person: PersonRow;
+  from: PeopleTab;
+  to: PeopleTab;
+};
+
+type DragPayload = { kind: "contact" | "guest"; id: string };
+
+type PeopleTab = "unassigned" | "invite" | "maybe" | "trash";
+
+const EMPTY_DELTA: Record<PeopleTab, number> = {
+  unassigned: 0,
+  invite: 0,
+  maybe: 0,
+  trash: 0,
+};
+
+function isPeopleTab(filter: SideFilter): filter is PeopleTab {
+  return (
+    filter === "unassigned" ||
+    filter === "invite" ||
+    filter === "maybe" ||
+    filter === "trash"
+  );
+}
+
+function sideHref(
+  pathname: string,
+  searchParams: URLSearchParams,
+  filter: SideFilter,
+): string {
+  const params = new URLSearchParams(searchParams.toString());
+  const query = sideToQuery(filter);
+  if (query) {
+    params.set("side", query);
+  } else {
+    params.delete("side");
+  }
+  params.delete("status");
+  const qs = params.toString();
+  return qs ? `${pathname}?${qs}` : pathname;
+}
+
+function listHref(
+  pathname: string,
+  searchParams: URLSearchParams,
+  owner: ListOwnerFilter,
+): string {
+  const params = new URLSearchParams(searchParams.toString());
+  const query = listOwnerToQuery(owner);
+  if (query) {
+    params.set("list", query);
+  } else {
+    params.delete("list");
+  }
+  const qs = params.toString();
+  return qs ? `${pathname}?${qs}` : pathname;
+}
+
+function filterLabel(
+  filter: SideFilter,
+  partnerAName: string,
+  partnerBName: string,
+): string {
+  switch (filter) {
+    case "unassigned":
+    case "invite":
+    case "maybe":
+    case "trash":
+      return peopleFilterLabel(filter);
+    case "partner_a":
+      return partnerAName;
+    case "partner_b":
+      return partnerBName;
+    case "together":
+      return "Together";
+  }
+}
+
+const ROW_HEIGHT = 128;
+const OVERSCAN = 10;
+const VIRTUALIZE_AFTER = 50;
+
+function useWindowVirtualSlice(count: number) {
+  const originRef = useRef<HTMLLIElement>(null);
+  const enabled = count > VIRTUALIZE_AFTER;
+  const [slice, setSlice] = useState({ start: 0, end: 60 });
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
+    function update() {
+      const origin = originRef.current;
+      if (!origin) {
+        return;
+      }
+      const top = origin.getBoundingClientRect().top;
+      const scrolled = Math.max(0, -top);
+      const start = Math.max(0, Math.floor(scrolled / ROW_HEIGHT) - OVERSCAN);
+      const visible = Math.ceil(window.innerHeight / ROW_HEIGHT) + OVERSCAN * 2;
+      const end = Math.min(count, start + visible);
+      setSlice((prev) =>
+        prev.start === start && prev.end === end ? prev : { start, end },
+      );
+    }
+
+    const frame = window.requestAnimationFrame(update);
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [count, enabled]);
+
+  return {
+    originRef,
+    start: enabled ? slice.start : 0,
+    end: enabled ? Math.min(slice.end, count) : count,
+    paddingTop: enabled ? slice.start * ROW_HEIGHT : 0,
+    paddingBottom: enabled
+      ? Math.max(0, count - Math.min(slice.end, count)) * ROW_HEIGHT
+      : 0,
+    virtualized: enabled,
+  };
+}
+
+export function GuestWorkspace({
+  people,
+  sideFilter,
+  listOwner,
+  query,
+  selectedId,
+  counts,
+  ownerCounts,
+  partnerAName,
+  partnerBName,
+  addedCount = 0,
+  fromImport = false,
+}: {
+  people: PersonRow[];
+  sideFilter: SideFilter;
+  listOwner: ListOwnerFilter;
+  query: string;
+  selectedId: string | null;
+  counts: PeopleCounts;
+  ownerCounts: OwnerCounts;
+  partnerAName: string;
+  partnerBName: string;
+  addedCount?: number;
+  fromImport?: boolean;
+}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const searchId = useId();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const pendingRef = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [searchValue, setSearchValue] = useState(query);
+  const [cursorId, setCursorId] = useState<string | null>(null);
+  const [undo, setUndo] = useState<UndoSnapshot | null>(null);
+  const [redo, setRedo] = useState<UndoSnapshot | null>(null);
+  const [statusMessage, setStatusMessage] = useState("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [countDelta, setCountDelta] = useState(EMPTY_DELTA);
+  const [seenQuery, setSeenQuery] = useState(query);
+  const [tagOverrides, setTagOverrides] = useState<Record<string, string[]>>(
+    {},
+  );
+  const [sideOverrides, setSideOverrides] = useState<
+    Record<string, GuestSide>
+  >({});
+  const [pipelineOverrides, setPipelineOverrides] = useState<
+    Record<string, PipelineStatus>
+  >({});
+  const isMobile = useIsMobile();
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const swipeEnabled = isMobile && !prefersReducedMotion;
+
+  if (query !== seenQuery) {
+    setSeenQuery(query);
+    if (query !== searchValue.trim()) {
+      setSearchValue(query);
+    }
+  }
+
+  const rows = useMemo(
+    () => people.filter((row) => !hiddenIds.includes(row.id)),
+    [hiddenIds, people],
+  );
+  const virtual = useWindowVirtualSlice(rows.length);
+  const visibleRows = rows.slice(virtual.start, virtual.end);
+  const selectedRow =
+    rows.find((row) => row.id === (selectedId ?? cursorId)) ??
+    rows[0] ??
+    null;
+  const isUnassigned = sideFilter === "unassigned";
+  const showBulk = rows.length > 0;
+  const allSelected =
+    rows.length > 0 && rows.every((row) => selectedIds.includes(row.id));
+
+  useEffect(() => {
+    setHiddenIds([]);
+    setSelectedIds([]);
+    setCountDelta(EMPTY_DELTA);
+  }, [sideFilter, listOwner]);
+
+  function currentList(): PeopleTab {
+    return isPeopleTab(sideFilter) ? sideFilter : "unassigned";
+  }
+
+  function bumpCounts(from: PeopleTab, to: PeopleTab, n = 1) {
+    if (from === to || n === 0) {
+      return;
+    }
+    setCountDelta((delta) => ({
+      ...delta,
+      [from]: delta[from] - n,
+      [to]: delta[to] + n,
+    }));
+  }
+
+  function displayCount(tab: PeopleTab): number {
+    return Math.max(0, counts[tab] + countDelta[tab]);
+  }
+
+  const replaceParams = useCallback(
+    (mutate: (params: URLSearchParams) => void) => {
+      const params = new URLSearchParams(searchParams.toString());
+      mutate(params);
+      const qs = params.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname);
+    },
+    [pathname, router, searchParams],
+  );
+
+  const openDrawer = useCallback(
+    (id: string) => {
+      setCursorId(id);
+      replaceParams((params) => {
+        params.set("person", id);
+      });
+    },
+    [replaceParams],
+  );
+
+  const closeDrawer = useCallback(() => {
+    replaceParams((params) => {
+      params.delete("person");
+    });
+  }, [replaceParams]);
+
+  const exclude = useCallback(
+    async (person: PersonRow) => {
+      if (pendingRef.current) {
+        return;
+      }
+      pendingRef.current = true;
+      setBusy(true);
+      try {
+        if (person.kind === "contact" && person.contactId) {
+          const result = await excludeContactAction(person.contactId);
+          if (!result.ok) {
+            setStatusMessage(result.message);
+            return;
+          }
+          setRedo(null);
+          setUndo({
+            contactId: person.contactId,
+            previousStatus: result.previousStatus ?? PipelineStatus.INBOX,
+            createdGuestId: result.createdGuestId ?? null,
+            person,
+            from: currentList(),
+            to: "trash",
+          });
+          if (currentList() !== "trash") {
+            setHiddenIds((current) => [...current, person.id]);
+          }
+        } else if (person.guestId) {
+          const result = await excludeGuestAction(person.guestId);
+          if (!result.ok) {
+            setStatusMessage(result.message);
+            return;
+          }
+          if (currentList() !== "trash") {
+            setHiddenIds((current) => [...current, person.id]);
+          }
+        }
+        bumpCounts(currentList(), "trash");
+        setStatusMessage(`${person.displayName} · Trash`);
+      } finally {
+        pendingRef.current = false;
+        setBusy(false);
+      }
+    },
+    [sideFilter],
+  );
+
+  const undoLast = useCallback(async () => {
+    if (!undo || pendingRef.current) {
+      return;
+    }
+    pendingRef.current = true;
+    setBusy(true);
+    try {
+      const result = await undoPeopleAction({
+        contactId: undo.contactId,
+        previousStatus: undo.previousStatus,
+        createdGuestId: undo.createdGuestId,
+      });
+      if (!result.ok) {
+        setStatusMessage(result.message);
+        return;
+      }
+      setHiddenIds((current) => current.filter((id) => id !== undo.person.id));
+      bumpCounts(undo.to, undo.from);
+      setRedo(undo);
+      setUndo(null);
+      setStatusMessage(`Restored ${undo.person.displayName}`);
+      router.refresh();
+    } finally {
+      pendingRef.current = false;
+      setBusy(false);
+    }
+  }, [router, undo]);
+
+  function onDragStart(event: DragEvent, person: PersonRow) {
+    const payload: DragPayload = { kind: person.kind, id: person.id };
+    event.dataTransfer.setData("application/json", JSON.stringify(payload));
+    event.dataTransfer.effectAllowed = "move";
+  }
+
+  async function onDropTarget(
+    event: DragEvent,
+    target: "INVITE" | "MAYBE" | "EXCLUDE",
+  ) {
+    event.preventDefault();
+    const raw = event.dataTransfer.getData("application/json");
+    if (!raw) {
+      return;
+    }
+    let payload: DragPayload;
+    try {
+      payload = JSON.parse(raw) as DragPayload;
+    } catch {
+      return;
+    }
+    const person = rows.find((row) => row.id === payload.id);
+    if (!person) {
+      return;
+    }
+    if (target === "EXCLUDE") {
+      await exclude(person);
+      return;
+    }
+    await onSetPipeline(person, target);
+  }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target;
+      const typing =
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
+      if (typing) {
+        return;
+      }
+      if (event.key === "j" || event.key === "ArrowDown") {
+        event.preventDefault();
+        setCursorId((current) => {
+          const index = rows.findIndex(
+            (row) => row.id === (current ?? selectedRow?.id),
+          );
+          return rows[Math.min(index + 1, rows.length - 1)]?.id ?? current;
+        });
+        return;
+      }
+      if (event.key === "k" || event.key === "ArrowUp") {
+        event.preventDefault();
+        setCursorId((current) => {
+          const index = rows.findIndex(
+            (row) => row.id === (current ?? selectedRow?.id),
+          );
+          return rows[Math.max(index - 1, 0)]?.id ?? current;
+        });
+        return;
+      }
+      if (event.key === "Enter" && selectedRow) {
+        event.preventDefault();
+        openDrawer(selectedRow.id);
+        return;
+      }
+      if (event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        if (event.shiftKey) {
+          void redoLast();
+        } else {
+          void undoLast();
+        }
+        return;
+      }
+      if (!selectedRow) {
+        return;
+      }
+      if (event.key === "1") {
+        event.preventDefault();
+        void onSetPipeline(selectedRow, "INVITE");
+      } else if (event.key === "2") {
+        event.preventDefault();
+        void onSetPipeline(selectedRow, "MAYBE");
+      } else if (event.key === "3") {
+        event.preventDefault();
+        void exclude(selectedRow);
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [exclude, openDrawer, rows, selectedRow, undoLast]);
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      const next = searchValue.trim();
+      if (next === query) {
+        return;
+      }
+      replaceParams((params) => {
+        if (next) {
+          params.set("q", next);
+        } else {
+          params.delete("q");
+        }
+      });
+    }, 250);
+    return () => window.clearTimeout(handle);
+  }, [query, replaceParams, searchValue]);
+
+  useEffect(() => {
+    if (!cursorId || !virtual.virtualized || !virtual.originRef.current) {
+      return;
+    }
+    const index = rows.findIndex((row) => row.id === cursorId);
+    if (index < 0) {
+      return;
+    }
+    const originTop =
+      virtual.originRef.current.getBoundingClientRect().top + window.scrollY;
+    const rowTop = originTop + index * ROW_HEIGHT;
+    const rowBottom = rowTop + ROW_HEIGHT;
+    const viewTop = window.scrollY;
+    const viewBottom = viewTop + window.innerHeight - 120;
+    if (rowTop < viewTop + 72) {
+      window.scrollTo({ top: Math.max(0, rowTop - 72) });
+    } else if (rowBottom > viewBottom) {
+      window.scrollTo({ top: rowBottom - window.innerHeight + 120 });
+    }
+  }, [cursorId, rows, virtual.originRef, virtual.virtualized]);
+
+  const ownerLabel =
+    listOwner === "partner_a"
+      ? partnerAName
+      : listOwner === "partner_b"
+        ? partnerBName
+        : listOwner === "shared"
+          ? "Both"
+          : null;
+  const emptyHeadline = query
+    ? hiddenIds.length > 0
+      ? "Moved off this list"
+      : "No one matches"
+    : ownerLabel
+      ? `No one on ${ownerLabel}’s list`
+      : "No one on this list";
+  const emptyBody = query
+    ? hiddenIds.length > 0
+      ? "They're on Invite, Maybe, or Trash. Clear search to keep reviewing."
+      : "Clear search to see everyone on this list."
+    : ownerLabel
+      ? `Import into ${ownerLabel}, or choose All to see everyone.`
+      : isUnassigned
+      ? "Import a vCard or CSV. Invite or Maybe moves people off this list. Whoever stays is not invited."
+      : sideFilter === "trash"
+        ? "People you send to Trash land here."
+        : "Invite or Maybe from Review sends people here.";
+
+  async function runBulk(next: "INVITE" | "MAYBE" | "EXCLUDE") {
+    const selected = rows.filter((row) => selectedIds.includes(row.id));
+    if (selected.length === 0) {
+      setStatusMessage("Select people on the list first.");
+      return;
+    }
+    const contactIds = selected
+      .filter((row) => row.kind === "contact" && row.contactId)
+      .map((row) => row.contactId as string);
+    const guestIds = selected
+      .filter((row) => row.kind === "guest" && row.guestId)
+      .map((row) => row.guestId as string);
+    const result = await bulkTriageAction({ contactIds, guestIds, next });
+    if (!result.ok) {
+      setStatusMessage(result.message);
+      return;
+    }
+    const to =
+      next === "MAYBE" ? "maybe" : next === "EXCLUDE" ? "trash" : "invite";
+    bumpCounts(currentList(), to, selected.length);
+    setHiddenIds((current) => [...current, ...selected.map((row) => row.id)]);
+    setSelectedIds([]);
+    setStatusMessage(
+      next === "EXCLUDE"
+        ? `Moved ${selected.length} to Trash`
+        : next === "MAYBE"
+          ? `Moved ${selected.length} to Maybe`
+          : `Moved ${selected.length} to Invite`,
+    );
+  }
+
+  async function runBulkList(side: AssignableSide) {
+    const selected = rows.filter((row) => selectedIds.includes(row.id));
+    if (selected.length === 0) {
+      setStatusMessage("Select people on the list first.");
+      return;
+    }
+    const contactIds = selected
+      .filter((row) => row.contactId)
+      .map((row) => row.contactId)
+      .filter((id): id is string => Boolean(id));
+    const guestIds = selected
+      .filter((row) => row.guestId)
+      .map((row) => row.guestId)
+      .filter((id): id is string => Boolean(id));
+    const result = await setPeopleListAction({ contactIds, guestIds, side });
+    if (!result.ok) {
+      setStatusMessage(result.message);
+      return;
+    }
+    setTagOverrides((current) => {
+      const next = { ...current };
+      for (const person of selected) {
+        next[person.id] = setListTag(tagsOf(person), side);
+      }
+      return next;
+    });
+    setSideOverrides((current) => {
+      const next = { ...current };
+      for (const person of selected) {
+        next[person.id] = side;
+      }
+      return next;
+    });
+    const staysOnFilter =
+      listOwner === "all" ||
+      (listOwner === "partner_a" && side === GuestSide.PARTNER_A) ||
+      (listOwner === "partner_b" && side === GuestSide.PARTNER_B) ||
+      (listOwner === "shared" && side === GuestSide.SHARED);
+    if (!staysOnFilter) {
+      setHiddenIds((current) => [...current, ...selected.map((row) => row.id)]);
+    }
+    setSelectedIds([]);
+    setStatusMessage(
+      `Moved ${selected.length} to ${sideLabel(side, partnerAName, partnerBName)}`,
+    );
+  }
+
+  function tagsOf(person: PersonRow): string[] {
+    return tagOverrides[person.id] ?? person.heuristicTags;
+  }
+
+  function sideOf(person: PersonRow): GuestSide | null {
+    return sideOverrides[person.id] ?? person.side;
+  }
+
+  function pipelineOf(person: PersonRow): PipelineStatus {
+    return pipelineOverrides[person.id] ?? person.pipelineStatus;
+  }
+
+  async function onToggleTag(person: PersonRow, tag: QuickTag) {
+    if (!person.contactId) {
+      return;
+    }
+    const previous = tagsOf(person);
+    const next = toggleTag(previous, tag);
+    setTagOverrides((current) => ({ ...current, [person.id]: next }));
+    const result = await togglePersonTagAction(person.contactId, tag);
+    if (!result.ok) {
+      setTagOverrides((current) => ({ ...current, [person.id]: previous }));
+      setStatusMessage(result.message);
+    }
+  }
+
+  async function onSetPipeline(person: PersonRow, next: "INVITE" | "MAYBE") {
+    const previous = pipelineOf(person);
+    const status =
+      next === "MAYBE" ? PipelineStatus.MAYBE : PipelineStatus.INVITE;
+    setPipelineOverrides((current) => ({ ...current, [person.id]: status }));
+    const result = person.guestId
+      ? await setPersonPipelineAction(person.guestId, next)
+      : person.contactId
+        ? await triageContactAction(person.contactId, next)
+        : { ok: false as const, message: "Could not update this person." };
+    if (!result.ok) {
+      setPipelineOverrides((current) => ({
+        ...current,
+        [person.id]: previous,
+      }));
+      setStatusMessage(result.message);
+      return;
+    }
+    const to = next === "MAYBE" ? "maybe" : "invite";
+    if (currentList() !== to) {
+      setHiddenIds((current) => [...current, person.id]);
+      bumpCounts(currentList(), to);
+    }
+    if (person.contactId && result.previousStatus) {
+      setRedo(null);
+      setUndo({
+        contactId: person.contactId,
+        previousStatus: result.previousStatus,
+        createdGuestId: result.createdGuestId ?? null,
+        person,
+        from: currentList(),
+        to,
+      });
+    }
+    setStatusMessage(
+      `${person.displayName} · ${next === "MAYBE" ? "Maybe" : "Invite"}`,
+    );
+  }
+
+  async function redoLast() {
+    if (!redo || pendingRef.current) {
+      return;
+    }
+    const snapshot = redo;
+    if (snapshot.to === "trash") {
+      await exclude(snapshot.person);
+      return;
+    }
+    if (snapshot.to === "invite" || snapshot.to === "maybe") {
+      await onSetPipeline(
+        snapshot.person,
+        snapshot.to === "maybe" ? "MAYBE" : "INVITE",
+      );
+    }
+  }
+
+  const drawerPerson =
+    people.find((row) => row.id === selectedId) ??
+    (selectedId ? rows.find((row) => row.id === selectedId) : null) ??
+    null;
+
+  return (
+    <>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="w-full max-w-sm">
+          <Label htmlFor={searchId}>Search</Label>
+          <Input
+            ref={searchRef}
+            id={searchId}
+            name="q"
+            value={searchValue}
+            onChange={(event) => setSearchValue(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            className="mt-2"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm tabular-nums text-ink-muted">
+            {query
+              ? `${rows.length} shown`
+              : currentList() === "unassigned"
+                ? `${displayCount("unassigned")} to review`
+                : currentList() === "invite"
+                  ? `${displayCount("invite")} on Invite`
+                  : currentList() === "maybe"
+                    ? `${displayCount("maybe")} on Maybe`
+                    : `${displayCount("trash")} in Trash`}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => void undoLast()}
+            disabled={busy || !undo}
+          >
+            Undo
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => void redoLast()}
+            disabled={busy || !redo}
+          >
+            Redo
+          </Button>
+        </div>
+      </div>
+      {fromImport ? (
+        <p className="mt-4 text-[15px] leading-6 text-ink" role="status">
+          {addedCount === 0
+            ? "Everyone in that file was already on the list."
+            : addedCount === 1
+              ? `Added 1 person to ${ownerLabel ? `${ownerLabel}’s list` : "Review"}.`
+              : `Added ${addedCount} people to ${ownerLabel ? `${ownerLabel}’s list` : "Review"}.`}
+          {addedCount > 0
+            ? " Invite or Maybe moves them off this list. Whoever stays is not invited."
+            : ""}
+        </p>
+      ) : null}
+
+      <div
+        className="mt-6 flex snap-x snap-mandatory flex-nowrap gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] md:flex-wrap md:overflow-visible [&::-webkit-scrollbar]:hidden"
+        role="tablist"
+        aria-label="Lists"
+      >
+        {PEOPLE_FILTERS.map((item) => {
+          const active = sideFilter === item;
+          const dropTo =
+            item === "invite"
+              ? ("INVITE" as const)
+              : item === "maybe"
+                ? ("MAYBE" as const)
+                : item === "trash"
+                  ? ("EXCLUDE" as const)
+                  : null;
+          return (
+            <Link
+              key={item}
+              href={sideHref(pathname, searchParams, item)}
+              role="tab"
+              aria-selected={active}
+              onDragOver={(event) => {
+                if (dropTo) {
+                  event.preventDefault();
+                }
+              }}
+              onDrop={(event) => {
+                if (dropTo) {
+                  void onDropTarget(event, dropTo);
+                }
+              }}
+              className={cn(
+                "inline-flex min-h-11 shrink-0 snap-start items-center gap-2 rounded-md px-3 text-sm transition-colors",
+                active
+                  ? "bg-ink text-canvas"
+                  : "bg-secondary text-ink-muted hover:text-ink",
+              )}
+            >
+              {filterLabel(item, partnerAName, partnerBName)}
+              <span className="tabular-nums text-oxide">
+                {displayCount(item)}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+      <div
+        className="mt-3 flex snap-x snap-mandatory flex-nowrap gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] md:flex-wrap md:overflow-visible [&::-webkit-scrollbar]:hidden"
+        role="group"
+        aria-label="Whose list"
+      >
+        {(
+          [
+            { id: "all" as const, label: "All", count: ownerCounts.all },
+            {
+              id: "partner_a" as const,
+              label: partnerAName,
+              count: ownerCounts.partnerA,
+            },
+            {
+              id: "partner_b" as const,
+              label: partnerBName,
+              count: ownerCounts.partnerB,
+            },
+            { id: "shared" as const, label: "Both", count: ownerCounts.shared },
+          ]
+        ).map((item) => {
+          const active = listOwner === item.id;
+          return (
+            <Link
+              key={item.id}
+              href={listHref(pathname, searchParams, item.id)}
+              aria-pressed={active}
+              className={cn(
+                "inline-flex min-h-11 shrink-0 snap-start items-center gap-2 rounded-md px-3 text-sm transition-colors",
+                active
+                  ? "bg-ink text-canvas"
+                  : "bg-transparent text-ink-muted ring-1 ring-inset ring-rule hover:text-ink",
+              )}
+            >
+              {item.label}
+              <span className="tabular-nums text-oxide">{item.count}</span>
+            </Link>
+          );
+        })}
+      </div>
+      <p className="mt-2 hidden text-sm text-ink-muted md:block">
+        Invite or Maybe. Whoever stays on Review is not invited. 1 Invite · 2
+        Maybe · 3 Trash · Z Undo · Shift+Z Redo.
+      </p>
+      <p className="mt-2 text-sm text-ink-muted md:hidden">
+        Swipe right to Invite, left for Maybe. Trash is a button.
+      </p>
+
+      {showBulk && selectedIds.length > 0 ? (
+        <div className="mt-6 flex flex-col gap-3 rounded-md border border-rule bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm tabular-nums text-ink-muted">
+            {selectedIds.length} selected
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void runBulk("INVITE")}
+            >
+              Invite
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void runBulk("MAYBE")}
+            >
+              Maybe
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void runBulk("EXCLUDE")}
+            >
+              Trash
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void runBulkList(GuestSide.PARTNER_A)}
+            >
+              {partnerAName}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void runBulkList(GuestSide.PARTNER_B)}
+            >
+              {partnerBName}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void runBulkList(GuestSide.SHARED)}
+            >
+              Both
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {rows.length === 0 ? (
+        <div className="mt-10 rounded-md border border-dashed border-rule bg-surface px-6 py-10">
+          <p className="text-lg font-medium">{emptyHeadline}</p>
+          <p className="mt-2 max-w-sm text-[15px] leading-6 text-ink-muted">
+            {emptyBody}
+          </p>
+          {query ? (
+            <Link
+              href="/guests"
+              className={cn(buttonVariants({ variant: "outline" }), "mt-6 no-underline")}
+            >
+              Clear Search
+            </Link>
+          ) : ownerLabel ? (
+            <Link
+              href={listHref(pathname, searchParams, "all")}
+              className={cn(buttonVariants({ variant: "outline" }), "mt-6 no-underline")}
+            >
+              Show All
+            </Link>
+          ) : isUnassigned ? (
+            <Link
+              href="/import"
+              className={cn(buttonVariants(), "mt-6 no-underline")}
+            >
+              Import Guests
+            </Link>
+          ) : null}
+        </div>
+      ) : (
+        <ul className="mt-8 border-t border-rule">
+          {showBulk ? (
+            <li className="flex min-h-11 items-center gap-1 border-b border-rule py-2 pe-2">
+              <label className="flex size-11 shrink-0 items-center justify-center">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-ink"
+                  checked={allSelected}
+                  aria-label="Select all on this list"
+                  onChange={(event) => {
+                    const on = event.target.checked;
+                    setSelectedIds(on ? rows.map((row) => row.id) : []);
+                  }}
+                />
+              </label>
+              <p className="text-sm text-ink-muted">Select all</p>
+            </li>
+          ) : null}
+          <li
+            ref={virtual.originRef}
+            aria-hidden
+            className="pointer-events-none border-0 p-0"
+            style={{ height: virtual.paddingTop }}
+          />
+          {visibleRows.map((person) => {
+            const active = person.id === (cursorId ?? selectedRow?.id);
+            const checked = selectedIds.includes(person.id);
+            const tags = tagsOf(person);
+            const pipeline = pipelineOf(person);
+            return (
+              <li
+                key={person.id}
+                className={cn(
+                  "contact-row",
+                  virtual.virtualized && "overflow-hidden",
+                )}
+                style={
+                  virtual.virtualized ? { height: ROW_HEIGHT } : undefined
+                }
+              >
+              <SwipeRow
+                enabled={swipeEnabled}
+                onInvite={() => void onSetPipeline(person, "INVITE")}
+                onMaybe={() => void onSetPipeline(person, "MAYBE")}
+              >
+                <div
+                  draggable={!isMobile}
+                  onDragStart={(event) => onDragStart(event, person)}
+                  className={cn(
+                    "flex min-h-12 w-full items-center gap-1 border-b border-rule py-3 pe-2 md:gap-3",
+                    personRowToneClass(pipeline),
+                    active ? "ring-1 ring-inset ring-ink/15" : "hover:brightness-[0.98]",
+                  )}
+                >
+                  {showBulk ? (
+                    <label
+                      className="flex size-11 shrink-0 items-center justify-center"
+                      onPointerDown={(event) => event.stopPropagation()}
+                    >
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-ink"
+                        checked={checked}
+                        aria-label={`Select ${person.displayName}`}
+                        onChange={(event) => {
+                          const on = event.target.checked;
+                          setSelectedIds((current) =>
+                            on
+                              ? [...current, person.id]
+                              : current.filter((id) => id !== person.id),
+                          );
+                        }}
+                      />
+                    </label>
+                  ) : null}
+                  <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => openDrawer(person.id)}
+                      onFocus={() => setCursorId(person.id)}
+                      className="min-w-0 text-start"
+                    >
+                      <p className="truncate text-[15px] font-semibold text-ink">
+                        {person.displayName}
+                      </p>
+                      <p className="truncate text-sm tabular-nums text-ink-muted">
+                        {displayPhone(person)}
+                        {person.allocatedSeats
+                          ? ` · ${person.allocatedSeats} ${person.allocatedSeats === 1 ? "seat" : "seats"}`
+                          : ""}
+                      </p>
+                    </button>
+                    <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
+                      <PersonListBadge
+                        tags={tags}
+                        side={sideOf(person)}
+                        partnerAName={partnerAName}
+                        partnerBName={partnerBName}
+                      />
+                      <PersonTagCapsules
+                        tags={tags}
+                        canTag={Boolean(person.contactId)}
+                        disabled={busy}
+                        onToggleTag={(tag) => void onToggleTag(person, tag)}
+                      />
+                    </div>
+                  </div>
+                  <PersonInviteToggles
+                    pipeline={pipeline}
+                    disabled={busy}
+                    compactOnMobile={swipeEnabled}
+                    onSetPipeline={(next) => void onSetPipeline(person, next)}
+                    onExclude={() => void exclude(person)}
+                  />
+                </div>
+              </SwipeRow>
+              </li>
+            );
+          })}
+          {virtual.paddingBottom > 0 ? (
+            <li
+              aria-hidden
+              className="pointer-events-none border-0 p-0"
+              style={{ height: virtual.paddingBottom }}
+            />
+          ) : null}
+        </ul>
+      )}
+
+      <p className="sr-only" aria-live="polite">
+        {statusMessage}
+      </p>
+
+      {drawerPerson ? (
+        <PersonDrawer
+          key={drawerPerson.id}
+          person={drawerPerson}
+          onClose={closeDrawer}
+          onAssigned={(message) => {
+            setStatusMessage(message);
+            router.refresh();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}

@@ -1,0 +1,335 @@
+import { GuestSide, PipelineStatus } from "@prisma/client";
+
+export const QUICK_TAGS = ["Family", "Work", "Friend", "Other"] as const;
+export type QuickTag = (typeof QUICK_TAGS)[number];
+
+export const ALLOWED_IMPORT_TAGS = [
+  "Family",
+  "Work",
+  "Friend",
+  "Other",
+  "Army",
+  "Photographer",
+  "DJ",
+  "Vendor",
+] as const;
+
+export type ImportPipeline = "INBOX" | "INVITE" | "MAYBE";
+
+export type ImportRowDecision = {
+  tags: string[];
+  pipeline: ImportPipeline;
+};
+
+export type ImportBrush = QuickTag | "invite" | "maybe";
+
+const ALLOWED_TAG_SET = new Set<string>(ALLOWED_IMPORT_TAGS);
+const PIPELINE_SET = new Set<ImportPipeline>(["INBOX", "INVITE", "MAYBE"]);
+
+export function isQuickTag(value: string): value is QuickTag {
+  return (QUICK_TAGS as readonly string[]).includes(value);
+}
+
+export function isImportBrush(value: string): value is ImportBrush {
+  return isQuickTag(value) || value === "invite" || value === "maybe";
+}
+
+export function toggleTag(tags: string[], tag: string): string[] {
+  if (tags.includes(tag)) {
+    return tags.filter((item) => item !== tag);
+  }
+  return [...tags, tag];
+}
+
+export function applyBrush(
+  current: ImportRowDecision,
+  brush: ImportBrush,
+): ImportRowDecision {
+  if (brush === "invite") {
+    return {
+      ...current,
+      pipeline: current.pipeline === "INVITE" ? "INBOX" : "INVITE",
+    };
+  }
+  if (brush === "maybe") {
+    return {
+      ...current,
+      pipeline: current.pipeline === "MAYBE" ? "INBOX" : "MAYBE",
+    };
+  }
+  return { ...current, tags: toggleTag(current.tags, brush) };
+}
+
+export function stampBrush(
+  current: ImportRowDecision,
+  brush: ImportBrush,
+): ImportRowDecision {
+  if (brush === "invite") {
+    return { ...current, pipeline: "INVITE" };
+  }
+  if (brush === "maybe") {
+    return { ...current, pipeline: "MAYBE" };
+  }
+  if (current.tags.includes(brush)) {
+    return current;
+  }
+  return { ...current, tags: [...current.tags, brush] };
+}
+
+export function parseListSide(raw: string | null): GuestSide | null {
+  if (
+    raw === GuestSide.PARTNER_A ||
+    raw === GuestSide.PARTNER_B ||
+    raw === GuestSide.SHARED
+  ) {
+    return raw;
+  }
+  return null;
+}
+
+export const LIST_TAG = {
+  PARTNER_A: "list:partner_a",
+  PARTNER_B: "list:partner_b",
+  SHARED: "list:shared",
+  OVERLAP: "list:overlap",
+} as const;
+
+export const LIST_TAG_VALUES = [
+  LIST_TAG.PARTNER_A,
+  LIST_TAG.PARTNER_B,
+  LIST_TAG.SHARED,
+  LIST_TAG.OVERLAP,
+] as const;
+
+export const NICKNAME_MAX = 40;
+
+export type ListTag = (typeof LIST_TAG_VALUES)[number];
+export type ListOwnerFilter = "all" | "partner_a" | "partner_b" | "shared";
+
+export function isListTag(value: string): value is ListTag {
+  return (LIST_TAG_VALUES as readonly string[]).includes(value);
+}
+
+export function listTagFromSide(side: GuestSide): ListTag | null {
+  switch (side) {
+    case GuestSide.PARTNER_A:
+      return LIST_TAG.PARTNER_A;
+    case GuestSide.PARTNER_B:
+      return LIST_TAG.PARTNER_B;
+    case GuestSide.SHARED:
+      return LIST_TAG.SHARED;
+    default:
+      return null;
+  }
+}
+
+export function sideFromListTag(tag: string): GuestSide | null {
+  switch (tag) {
+    case LIST_TAG.PARTNER_A:
+      return GuestSide.PARTNER_A;
+    case LIST_TAG.PARTNER_B:
+      return GuestSide.PARTNER_B;
+    case LIST_TAG.SHARED:
+      return GuestSide.SHARED;
+    default:
+      return null;
+  }
+}
+
+export function sideFromListTags(tags: string[]): GuestSide | null {
+  for (const tag of tags) {
+    const side = sideFromListTag(tag);
+    if (side) {
+      return side;
+    }
+  }
+  return null;
+}
+
+export function hasListTag(tags: string[], side: GuestSide): boolean {
+  const tag = listTagFromSide(side);
+  return tag ? tags.includes(tag) : false;
+}
+
+function withOverlap(tags: string[]): string[] {
+  const hasA = tags.includes(LIST_TAG.PARTNER_A);
+  const hasB = tags.includes(LIST_TAG.PARTNER_B);
+  if (hasA && hasB && !tags.includes(LIST_TAG.OVERLAP)) {
+    return [...tags, LIST_TAG.OVERLAP];
+  }
+  return tags;
+}
+
+export function setListTag(tags: string[], side: GuestSide): string[] {
+  const nextTag = listTagFromSide(side);
+  const without = tags.filter((tag) => !isListTag(tag));
+  if (!nextTag) {
+    return without;
+  }
+  return withOverlap([...without, nextTag]);
+}
+
+export function addListTag(tags: string[], side: GuestSide): string[] {
+  const nextTag = listTagFromSide(side);
+  if (!nextTag) {
+    return tags;
+  }
+  if (tags.includes(nextTag)) {
+    return withOverlap(tags);
+  }
+  return withOverlap([...tags, nextTag]);
+}
+
+export function parseNickname(raw: string): string | null {
+  const next = raw.trim().replace(/\s+/g, " ");
+  if (!next || next.length > NICKNAME_MAX) {
+    return null;
+  }
+  return next;
+}
+
+export type ImportRowMatch = "new" | "duplicate" | "other_list";
+
+export function classifyImportMatch(
+  existingTags: string[] | null,
+  inFileDuplicate: boolean,
+  listSide: GuestSide | null,
+): ImportRowMatch {
+  if (inFileDuplicate) {
+    return "duplicate";
+  }
+  if (existingTags === null) {
+    return "new";
+  }
+  if (listSide && !hasListTag(existingTags, listSide)) {
+    return "other_list";
+  }
+  return "duplicate";
+}
+
+export function parseListOwner(raw: string | undefined): ListOwnerFilter {
+  if (raw === "partner_a" || raw === "partner_b" || raw === "shared") {
+    return raw;
+  }
+  return "all";
+}
+
+export function listOwnerToQuery(owner: ListOwnerFilter): string | null {
+  if (owner === "all") {
+    return null;
+  }
+  return owner;
+}
+
+export function listTagsForPerson(
+  tags: string[],
+  side: GuestSide | null,
+): string[] {
+  if (tags.some((tag) => isListTag(tag) && tag !== LIST_TAG.OVERLAP)) {
+    return tags;
+  }
+  const fromSide = side ? listTagFromSide(side) : null;
+  return fromSide ? [...tags, fromSide] : tags;
+}
+
+export function listOwnerMatches(
+  tags: string[],
+  owner: ListOwnerFilter,
+): boolean {
+  if (owner === "all") {
+    return true;
+  }
+  if (owner === "partner_a") {
+    return tags.includes(LIST_TAG.PARTNER_A);
+  }
+  if (owner === "partner_b") {
+    return tags.includes(LIST_TAG.PARTNER_B);
+  }
+  return tags.includes(LIST_TAG.SHARED);
+}
+
+function parsePipeline(raw: unknown): ImportPipeline | null {
+  if (typeof raw !== "string" || !PIPELINE_SET.has(raw as ImportPipeline)) {
+    return null;
+  }
+  return raw as ImportPipeline;
+}
+
+function parseTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const tags: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || !ALLOWED_TAG_SET.has(item)) {
+      continue;
+    }
+    if (!tags.includes(item)) {
+      tags.push(item);
+    }
+  }
+  return tags;
+}
+
+export function parseImportDecisions(
+  raw: string | null,
+): Record<string, ImportRowDecision> {
+  if (!raw) {
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {};
+  }
+
+  const entries = Object.entries(parsed as Record<string, unknown>);
+  if (entries.length > 20_000) {
+    return {};
+  }
+
+  const decisions: Record<string, ImportRowDecision> = {};
+  for (const [fingerprint, value] of entries) {
+    if (!fingerprint || typeof value !== "object" || value === null) {
+      continue;
+    }
+    const record = value as { tags?: unknown; pipeline?: unknown };
+    const pipeline = parsePipeline(record.pipeline);
+    if (!pipeline) {
+      continue;
+    }
+    decisions[fingerprint] = {
+      tags: parseTags(record.tags),
+      pipeline,
+    };
+  }
+  return decisions;
+}
+
+export function pipelineFromImport(pipeline: ImportPipeline): PipelineStatus {
+  switch (pipeline) {
+    case "INVITE":
+      return PipelineStatus.INVITE;
+    case "MAYBE":
+      return PipelineStatus.MAYBE;
+    case "INBOX":
+      return PipelineStatus.INBOX;
+  }
+}
+
+export function sideFilterForList(side: GuestSide | null): string {
+  switch (side) {
+    case GuestSide.PARTNER_A:
+      return "partner_a";
+    case GuestSide.PARTNER_B:
+      return "partner_b";
+    case GuestSide.SHARED:
+      return "together";
+    default:
+      return "unassigned";
+  }
+}
