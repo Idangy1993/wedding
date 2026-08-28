@@ -72,6 +72,7 @@
 
 html {
   color-scheme: light;
+  overscroll-behavior-x: none;
 }
 
 body {
@@ -85,8 +86,7 @@ body {
 }
 
 .contact-row {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 48px;
+  contain: layout style;
 }
 
 @media (prefers-reduced-motion: reduce) {

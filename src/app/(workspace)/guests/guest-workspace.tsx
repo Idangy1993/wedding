@@ -690,7 +690,14 @@ export function GuestWorkspace({
     const previous = pipelineOf(person);
     const status =
       next === "MAYBE" ? PipelineStatus.MAYBE : PipelineStatus.INVITE;
+    const to = next === "MAYBE" ? "maybe" : "invite";
+    const from = currentList();
+    const leaving = from !== to;
     setPipelineOverrides((current) => ({ ...current, [person.id]: status }));
+    if (leaving) {
+      setHiddenIds((current) => [...current, person.id]);
+      bumpCounts(from, to);
+    }
     const result = person.guestId
       ? await setPersonPipelineAction(person.guestId, next)
       : person.contactId
@@ -701,13 +708,12 @@ export function GuestWorkspace({
         ...current,
         [person.id]: previous,
       }));
+      if (leaving) {
+        setHiddenIds((current) => current.filter((id) => id !== person.id));
+        bumpCounts(to, from);
+      }
       setStatusMessage(result.message);
       return;
-    }
-    const to = next === "MAYBE" ? "maybe" : "invite";
-    if (currentList() !== to) {
-      setHiddenIds((current) => [...current, person.id]);
-      bumpCounts(currentList(), to);
     }
     if (person.contactId && result.previousStatus) {
       setRedo(null);
@@ -716,7 +722,7 @@ export function GuestWorkspace({
         previousStatus: result.previousStatus,
         createdGuestId: result.createdGuestId ?? null,
         person,
-        from: currentList(),
+        from,
         to,
       });
     }
@@ -1006,7 +1012,7 @@ export function GuestWorkspace({
           ) : null}
         </div>
       ) : (
-        <ul className="mt-8 border-t border-rule">
+        <ul className="mt-8 overscroll-x-none border-t border-rule pb-8">
           {showBulk ? (
             <li className="flex min-h-11 items-center gap-1 border-b border-rule py-2 pe-2">
               <label className="flex size-11 shrink-0 items-center justify-center">

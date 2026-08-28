@@ -1,6 +1,8 @@
+import { connection } from "next/server";
 import { prisma } from "@/lib/db";
 
 export async function getCurrentWedding() {
+  await connection();
   return prisma.wedding.findFirst({
     orderBy: { createdAt: "asc" },
   });
