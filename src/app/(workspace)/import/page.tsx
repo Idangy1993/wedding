@@ -8,6 +8,8 @@ import { prisma } from "@/lib/db";
 import { getCurrentWedding } from "@/lib/wedding";
 import { cn } from "@/lib/utils";
 
+export const maxDuration = 60;
+
 export default async function ImportPage({
   searchParams,
 }: {

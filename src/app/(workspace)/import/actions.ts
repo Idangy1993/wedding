@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { parseListSide, parseNickname, parseImportId } from "@/lib/contacts/import-label";
 import { previewContactFile } from "@/lib/contacts/preview-import";
 import type { PreviewImportResult } from "@/lib/contacts/preview-import";
-import { saveContactImport } from "@/lib/contacts/save-import";
+import { saveContactImport, MAX_FILE_BYTES } from "@/lib/contacts/save-import";
 import {
   deleteImportedList,
   renameImportedList,
@@ -23,8 +23,6 @@ import type {
   NameListMatchRow,
   NameListPerson,
 } from "@/lib/names/types";
-
-const MAX_FILE_BYTES = 2_000_000;
 
 export type PreviewActionState =
   | ({ ok: true } & PreviewImportResult)
@@ -53,7 +51,7 @@ async function readImportFile(
     return { message: "Choose a .vcf or .csv file." };
   }
   if (file.size > MAX_FILE_BYTES) {
-    return { message: "File is larger than 2 MB." };
+    return { message: "File is larger than 5 MB." };
   }
   const text = await file.text();
   return { filename: file.name, text };
@@ -115,30 +113,32 @@ export async function confirmImportAction(
     return { ok: false, message: "Pick whose list this is." };
   }
 
+  let result;
   try {
-    const result = await saveContactImport(prisma, {
+    result = await saveContactImport(prisma, {
       weddingId: wedding.id,
       filename: read.filename,
       text: read.text,
       nickname,
       listSide,
     });
-    revalidatePath("/guests");
-    revalidatePath("/import");
-    const listQuery =
-      listSide === "PARTNER_A"
-        ? "partner_a"
-        : listSide === "PARTNER_B"
-          ? "partner_b"
-          : "shared";
-    redirect(
-      `/guests?side=unassigned&list=${listQuery}&import=${result.importId}&added=${result.createdCount + result.mergedCount}&from=import`,
-    );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Import failed.";
     return { ok: false, message };
   }
+  revalidatePath("/guests");
+  revalidatePath("/import");
+  revalidatePath("/", "layout");
+  const listQuery =
+    listSide === "PARTNER_A"
+      ? "partner_a"
+      : listSide === "PARTNER_B"
+        ? "partner_b"
+        : "shared";
+  redirect(
+    `/guests?side=unassigned&list=${listQuery}&import=${result.importId}&added=${result.createdCount + result.mergedCount}&from=import`,
+  );
 }
 
 const MAX_NAMES = 2000;
@@ -287,7 +287,7 @@ export async function previewNameListAction(
     return { ok: false, message: "Paste a name list first." };
   }
   if (Buffer.byteLength(text, "utf8") > MAX_FILE_BYTES) {
-    return { ok: false, message: "That list is larger than 2 MB." };
+    return { ok: false, message: "That list is larger than 5 MB." };
   }
 
   const parsed = parseNameListDetailed(text);
@@ -355,6 +355,7 @@ export async function confirmNameListAction(
     importId = result.importId;
     revalidatePath("/guests");
     revalidatePath("/import");
+    revalidatePath("/", "layout");
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Could not invite those people.";
@@ -384,6 +385,7 @@ export async function renameImportedListAction(
     });
     revalidatePath("/guests");
     revalidatePath("/import");
+    revalidatePath("/", "layout");
     return { ok: true };
   } catch (error) {
     const message =
@@ -410,6 +412,7 @@ export async function deleteImportedListAction(
     });
     revalidatePath("/guests");
     revalidatePath("/import");
+    revalidatePath("/", "layout");
     return { ok: true };
   } catch (error) {
     const message =

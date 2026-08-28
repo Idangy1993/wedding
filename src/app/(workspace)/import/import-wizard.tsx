@@ -29,7 +29,7 @@ import type { PreviewKind, PreviewRow } from "@/lib/contacts/preview-import";
 
 const PREVIEW_INITIAL: PreviewActionState | null = null;
 const CONFIRM_INITIAL: ConfirmActionState | null = null;
-const MAX_FILE_BYTES = 2_000_000;
+const MAX_FILE_BYTES = 5_000_000;
 
 function formatBytes(size: number) {
   if (size < 1024) {
@@ -143,7 +143,7 @@ export function ImportWizard({
       return;
     }
     if (next.size > MAX_FILE_BYTES) {
-      setFileError("File is larger than 2 MB.");
+      setFileError("File is larger than 5 MB.");
       setFile(null);
       if (inputRef.current) {
         inputRef.current.value = "";
@@ -416,7 +416,7 @@ export function ImportWizard({
             ? "This takes a moment."
             : file
               ? formatBytes(file.size)
-              : "vCard or CSV · 2 MB max · drop also works on desktop"}
+              : "vCard or CSV · 5 MB max · drop also works on desktop"}
         </span>
         <input
           ref={inputRef}

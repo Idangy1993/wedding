@@ -38,7 +38,7 @@ import { cn } from "@/lib/utils";
 
 const PREVIEW_INITIAL: NameListPreviewState | null = null;
 const CONFIRM_INITIAL: NameListConfirmState | null = null;
-const MAX_FILE_BYTES = 2_000_000;
+const MAX_FILE_BYTES = 5_000_000;
 
 type DraftDecision =
   | "matched"
@@ -430,7 +430,7 @@ export function NameListWizard({
       return;
     }
     if (next.size > MAX_FILE_BYTES) {
-      setFileError("File is larger than 2 MB.");
+      setFileError("File is larger than 5 MB.");
       return;
     }
     setFileError(null);

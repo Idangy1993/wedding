@@ -119,7 +119,7 @@ export function previewContactFile(
   listSide: GuestSide | null = null,
 ): PreviewImportResult {
   if (Buffer.byteLength(text, "utf8") > MAX_FILE_BYTES) {
-    throw new Error("File is larger than 2 MB.");
+    throw new Error("File is larger than 5 MB.");
   }
   const parsed = ingestContactFile(filename, text);
   return classifyPreviewRows(parsed, existing, listSide);

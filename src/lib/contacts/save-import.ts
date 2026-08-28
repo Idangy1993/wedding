@@ -18,7 +18,7 @@ import {
 } from "@/lib/contacts/import-label";
 import type { ParsedContact } from "@/lib/contacts/types";
 
-export const MAX_FILE_BYTES = 2_000_000;
+export const MAX_FILE_BYTES = 5_000_000;
 const MERGE_CHUNK = 50;
 
 export type SaveImportResult = {
@@ -78,7 +78,7 @@ export async function saveContactImport(
   },
 ): Promise<SaveImportResult> {
   if (Buffer.byteLength(input.text, "utf8") > MAX_FILE_BYTES) {
-    throw new Error("File is larger than 2 MB.");
+    throw new Error("File is larger than 5 MB.");
   }
 
   const parsed = ingestContactFile(input.filename, input.text);
