@@ -80,6 +80,26 @@ type DragPayload = { kind: "contact" | "guest"; id: string };
 
 type PeopleTab = "unassigned" | "invite" | "maybe" | "trash";
 
+let searchDraft: string | null = null;
+
+function personMatchesSearch(person: PersonRow, needle: string): boolean {
+  if (!needle) {
+    return true;
+  }
+  const haystack = [
+    person.displayName,
+    person.organization ?? "",
+    person.note ?? "",
+    ...person.emails,
+    ...person.phonesE164,
+    ...person.phonesOriginal,
+    ...person.heuristicTags,
+  ]
+    .join(" ")
+    .toLowerCase();
+  return haystack.includes(needle.toLowerCase());
+}
+
 const EMPTY_DELTA: Record<PeopleTab, number> = {
   unassigned: 0,
   invite: 0,
@@ -297,14 +317,13 @@ export function GuestWorkspace({
   const pendingRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
-  const [searchValue, setSearchValue] = useState(query);
+  const [searchValue, setSearchValue] = useState(() => searchDraft ?? query);
   const [cursorId, setCursorId] = useState<string | null>(null);
   const [undo, setUndo] = useState<UndoSnapshot | null>(null);
   const [redo, setRedo] = useState<UndoSnapshot | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [countDelta, setCountDelta] = useState(EMPTY_DELTA);
-  const [seenQuery, setSeenQuery] = useState(query);
   const [tagOverrides, setTagOverrides] = useState<Record<string, string[]>>(
     {},
   );
@@ -319,17 +338,15 @@ export function GuestWorkspace({
   const prefersReducedMotion = usePrefersReducedMotion();
   const swipeEnabled = isMobile && !prefersReducedMotion;
 
-  if (query !== seenQuery) {
-    setSeenQuery(query);
-    if (query !== searchValue.trim()) {
-      setSearchValue(query);
-    }
-  }
-
-  const rows = useMemo(
-    () => people.filter((row) => !hiddenIds.includes(row.id)),
-    [hiddenIds, people],
-  );
+  const rows = useMemo(() => {
+    const needle = searchValue.trim();
+    return people.filter((row) => {
+      if (hiddenIds.includes(row.id)) {
+        return false;
+      }
+      return personMatchesSearch(row, needle);
+    });
+  }, [hiddenIds, people, searchValue]);
   const virtual = useWindowVirtualSlice(rows.length);
   const visibleRows = rows.slice(virtual.start, virtual.end);
   const selectedRow =
@@ -602,21 +619,43 @@ export function GuestWorkspace({
   }, [exclude, openDrawer, rows, selectedRow, undoLast]);
 
   useEffect(() => {
-    const handle = window.setTimeout(() => {
-      const next = searchValue.trim();
-      if (next === query) {
-        return;
+    if (searchDraft === null) {
+      setSearchValue(query);
+    }
+  }, [query]);
+
+  useEffect(() => {
+    if (searchDraft === null) {
+      return;
+    }
+    const el = searchRef.current;
+    if (!el) {
+      return;
+    }
+    el.focus();
+    const end = el.value.length;
+    el.setSelectionRange(end, end);
+  }, []);
+
+  function onSearchChange(value: string) {
+    searchDraft = value;
+    setSearchValue(value);
+  }
+
+  function flushSearch() {
+    const next = searchValue.trim();
+    searchDraft = null;
+    if (next === query) {
+      return;
+    }
+    replaceParams((params) => {
+      if (next) {
+        params.set("q", next);
+      } else {
+        params.delete("q");
       }
-      replaceParams((params) => {
-        if (next) {
-          params.set("q", next);
-        } else {
-          params.delete("q");
-        }
-      });
-    }, 250);
-    return () => window.clearTimeout(handle);
-  }, [query, replaceParams, searchValue]);
+    });
+  }
 
   useEffect(() => {
     if (!cursorId || !virtual.virtualized || !virtual.originRef.current) {
@@ -854,7 +893,8 @@ export function GuestWorkspace({
             id={searchId}
             name="q"
             value={searchValue}
-            onChange={(event) => setSearchValue(event.target.value)}
+            onChange={(event) => onSearchChange(event.target.value)}
+            onBlur={flushSearch}
             autoComplete="off"
             spellCheck={false}
             className="mt-2"
@@ -862,7 +902,7 @@ export function GuestWorkspace({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm tabular-nums text-ink-muted">
-            {query || (sideFilter === "invite" && rsvpFilter !== "all")
+            {searchValue.trim() || (sideFilter === "invite" && rsvpFilter !== "all")
               ? `${rows.length} shown`
               : currentList() === "unassigned"
                 ? `${displayCount("unassigned")} to review`
