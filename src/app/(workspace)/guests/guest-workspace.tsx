@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -231,10 +232,56 @@ const ROW_HEIGHT = 128;
 const OVERSCAN = 10;
 const VIRTUALIZE_AFTER = 50;
 
+let peopleScrollY = 0;
+let peopleListTop = 0;
+
+function readScrollY(): number {
+  if (typeof window === "undefined") {
+    return 0;
+  }
+  return window.scrollY || document.documentElement.scrollTop || 0;
+}
+
+function visibleRowCount(): number {
+  const height = typeof window === "undefined" ? 800 : window.innerHeight;
+  return Math.ceil(height / ROW_HEIGHT) + OVERSCAN * 2;
+}
+
+function sliceFromScroll(
+  count: number,
+  scrollY: number,
+  listTop: number,
+): { start: number; end: number } {
+  const scrolled = Math.max(0, scrollY - listTop);
+  const start = Math.max(0, Math.floor(scrolled / ROW_HEIGHT) - OVERSCAN);
+  return { start, end: Math.min(count, start + visibleRowCount()) };
+}
+
 function useWindowVirtualSlice(count: number) {
   const originRef = useRef<HTMLLIElement>(null);
   const enabled = count > VIRTUALIZE_AFTER;
-  const [slice, setSlice] = useState({ start: 0, end: 60 });
+  const [slice, setSlice] = useState(() =>
+    sliceFromScroll(count, peopleScrollY, peopleListTop),
+  );
+
+  useLayoutEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    const origin = originRef.current;
+    if (origin && peopleListTop === 0) {
+      peopleListTop = origin.getBoundingClientRect().top + readScrollY();
+    }
+    const y = peopleScrollY || readScrollY();
+    const next = sliceFromScroll(count, y, peopleListTop);
+    setSlice((prev) =>
+      prev.start === next.start && prev.end === next.end ? prev : next,
+    );
+    if (peopleScrollY > 0 && Math.abs(readScrollY() - peopleScrollY) > 1) {
+      window.scrollTo(0, peopleScrollY);
+      requestAnimationFrame(() => window.scrollTo(0, peopleScrollY));
+    }
+  }, [count, enabled]);
 
   useEffect(() => {
     if (!enabled) {
@@ -242,25 +289,22 @@ function useWindowVirtualSlice(count: number) {
     }
 
     function update() {
+      const y = readScrollY();
+      peopleScrollY = y;
       const origin = originRef.current;
-      if (!origin) {
-        return;
+      if (origin && peopleListTop === 0) {
+        peopleListTop = origin.getBoundingClientRect().top + y;
       }
-      const top = origin.getBoundingClientRect().top;
-      const scrolled = Math.max(0, -top);
-      const start = Math.max(0, Math.floor(scrolled / ROW_HEIGHT) - OVERSCAN);
-      const visible = Math.ceil(window.innerHeight / ROW_HEIGHT) + OVERSCAN * 2;
-      const end = Math.min(count, start + visible);
+      const next = sliceFromScroll(count, y, peopleListTop);
       setSlice((prev) =>
-        prev.start === start && prev.end === end ? prev : { start, end },
+        prev.start === next.start && prev.end === next.end ? prev : next,
       );
     }
 
-    const frame = window.requestAnimationFrame(update);
+    update();
     window.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);
     return () => {
-      window.cancelAnimationFrame(frame);
       window.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
     };
@@ -467,7 +511,7 @@ export function GuestWorkspace({
             to: "trash",
           });
           if (currentList() !== "trash") {
-            setHiddenIds((current) => [...current, person.id]);
+            hideRow(person.id);
           }
         } else if (person.guestId) {
           const result = await excludeGuestAction(person.guestId);
@@ -476,7 +520,7 @@ export function GuestWorkspace({
             return;
           }
           if (currentList() !== "trash") {
-            setHiddenIds((current) => [...current, person.id]);
+            hideRow(person.id);
           }
         }
         bumpCounts(currentList(), "trash");
@@ -657,6 +701,17 @@ export function GuestWorkspace({
     });
   }
 
+  function hideRow(id: string) {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) {
+      active.blur();
+    }
+    peopleScrollY = readScrollY();
+    setHiddenIds((current) =>
+      current.includes(id) ? current : [...current, id],
+    );
+  }
+
   useEffect(() => {
     if (!cursorId || !virtual.virtualized || !virtual.originRef.current) {
       return;
@@ -676,7 +731,7 @@ export function GuestWorkspace({
     } else if (rowBottom > viewBottom) {
       window.scrollTo({ top: rowBottom - window.innerHeight + 120 });
     }
-  }, [cursorId, rows, virtual.originRef, virtual.virtualized]);
+  }, [cursorId, virtual.originRef, virtual.virtualized]);
 
   const ownerLabel =
     listOwner === "partner_a"
@@ -825,7 +880,7 @@ export function GuestWorkspace({
     const leaving = from !== to;
     setPipelineOverrides((current) => ({ ...current, [person.id]: status }));
     if (leaving) {
-      setHiddenIds((current) => [...current, person.id]);
+      hideRow(person.id);
       bumpCounts(from, to);
     }
     const result = person.guestId
@@ -1197,7 +1252,7 @@ export function GuestWorkspace({
           ) : null}
         </div>
       ) : (
-        <ul className="mt-8 overscroll-x-none border-t border-rule pb-8">
+        <ul className="mt-8 overscroll-x-none border-t border-rule pb-8 [overflow-anchor:none]">
           {showBulk ? (
             <li className="flex min-h-11 items-center gap-1 border-b border-rule py-2 pe-2">
               <label className="flex size-11 shrink-0 items-center justify-center">
