@@ -58,13 +58,17 @@ export function SwipeRow({
     }
 
     function paint(offset: number, dragging: boolean, duration = SNAP_BACK_MS) {
+      const node = rootRef.current;
+      if (!node) {
+        return;
+      }
       offsetRef.current = offset;
       const layer = layerRef.current;
       const invite = inviteRef.current;
       const maybe = maybeRef.current;
       const inviteLabel = inviteLabelRef.current;
       const maybeLabel = maybeLabelRef.current;
-      const width = widthRef.current || root.offsetWidth;
+      const width = widthRef.current || node.offsetWidth;
       const threshold = swipeThreshold(width);
       const armed = Math.abs(offset) >= threshold;
       const easing = dragging ? "none" : `transform ${duration}ms ${SNAP_EASE}`;
@@ -74,7 +78,7 @@ export function SwipeRow({
         layer.style.transition = easing;
         layer.style.willChange = dragging ? "transform" : "auto";
       }
-      root.style.touchAction =
+      node.style.touchAction =
         dragging && axisRef.current === "x" ? "none" : "pan-y";
 
       if (invite) {
@@ -111,7 +115,8 @@ export function SwipeRow({
     }
 
     function begin(x: number, y: number, time: number) {
-      if (settlingRef.current) {
+      const node = rootRef.current;
+      if (settlingRef.current || !node) {
         return false;
       }
       window.clearTimeout(settleTimerRef.current);
@@ -119,7 +124,7 @@ export function SwipeRow({
       lastMoveRef.current = { x, t: time };
       axisRef.current = null;
       velocityRef.current = 0;
-      widthRef.current = root.offsetWidth;
+      widthRef.current = node.offsetWidth;
       const layer = layerRef.current;
       if (layer) {
         layer.style.transition = "none";
