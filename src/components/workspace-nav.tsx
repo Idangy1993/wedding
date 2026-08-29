@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { getInboxCount } from "@/app/(workspace)/inbox-count";
 import { BrandLockup, BrandMark, PRODUCT_NAME } from "@/components/brand-mark";
 import { CoupleLine } from "@/components/page-header";
 import { cn } from "@/lib/utils";
@@ -14,6 +16,37 @@ export function WorkspaceNav({
   coupleLabel: string;
 }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [count, setCount] = useState(inboxCount);
+
+  useEffect(() => {
+    setCount(inboxCount);
+  }, [inboxCount]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    function refresh() {
+      void getInboxCount().then((next) => {
+        if (!cancelled) {
+          setCount(next);
+        }
+      });
+    }
+
+    refresh();
+    function onVisible() {
+      if (document.visibilityState === "visible") {
+        refresh();
+      }
+    }
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [pathname, searchParams]);
+
   const onPlan = pathname === "/plan" || pathname.startsWith("/plan/");
   const onPeople = pathname === "/guests" || pathname.startsWith("/guests/");
   const onImport = pathname === "/import";
@@ -24,7 +57,7 @@ export function WorkspaceNav({
       href: "/guests",
       label: "People",
       current: onPeople,
-      count: inboxCount,
+      count,
     },
     { href: "/import", label: "Import", current: onImport },
   ];

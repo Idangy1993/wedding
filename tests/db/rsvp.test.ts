@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { googleCalendarUrl, toIcsUtc } from "@/lib/rsvp/calendar";
 import { submitRsvp } from "@/lib/rsvp/submit";
+import { markRsvpSent } from "@/lib/people/rsvp";
 import { prisma } from "../setup";
 
 async function seedGuest(allocatedSeats = 2) {
@@ -101,6 +102,34 @@ test("submitRsvp does not expose other guests by token", async () => {
   });
   expect(byToken?.id).toBe(guest.id);
   expect(byToken?.id).not.toBe(other.id);
+});
+
+test("markRsvpSent flips not-sent to awaiting and leaves answers alone", async () => {
+  const { wedding, guest } = await seedGuest();
+  const first = await markRsvpSent(prisma, {
+    weddingId: wedding.id,
+    guestId: guest.id,
+  });
+  expect(first.changed).toBe(true);
+  expect(first.rsvpStatus).toBe(RsvpStatus.PENDING);
+
+  const second = await markRsvpSent(prisma, {
+    weddingId: wedding.id,
+    guestId: guest.id,
+  });
+  expect(second.changed).toBe(false);
+  expect(second.rsvpStatus).toBe(RsvpStatus.PENDING);
+
+  await prisma.guest.update({
+    where: { id: guest.id },
+    data: { rsvpStatus: RsvpStatus.ATTENDING },
+  });
+  const afterYes = await markRsvpSent(prisma, {
+    weddingId: wedding.id,
+    guestId: guest.id,
+  });
+  expect(afterYes.changed).toBe(false);
+  expect(afterYes.rsvpStatus).toBe(RsvpStatus.ATTENDING);
 });
 
 test("googleCalendarUrl uses UTC ICS-style dates", () => {

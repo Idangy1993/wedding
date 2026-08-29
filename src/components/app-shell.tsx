@@ -1,20 +1,14 @@
 import type { ReactNode } from "react";
 import { Suspense } from "react";
+import { getInboxCount } from "@/app/(workspace)/inbox-count";
 import { WorkspaceNav } from "@/components/workspace-nav";
-import { PipelineStatus } from "@prisma/client";
-import { prisma } from "@/lib/db";
 import { getCurrentWedding } from "@/lib/wedding";
 
 export async function AppShell({ children }: { children: ReactNode }) {
-  const wedding = await getCurrentWedding();
-  const inboxCount = wedding
-    ? await prisma.contact.count({
-        where: {
-          weddingId: wedding.id,
-          pipelineStatus: PipelineStatus.INBOX,
-        },
-      })
-    : 0;
+  const [wedding, inboxCount] = await Promise.all([
+    getCurrentWedding(),
+    getInboxCount(),
+  ]);
   const coupleLabel = wedding
     ? `${wedding.partnerAName} & ${wedding.partnerBName}`
     : "No wedding yet";

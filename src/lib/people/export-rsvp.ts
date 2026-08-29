@@ -13,12 +13,18 @@ import {
   type ListOwnerFilter,
 } from "@/lib/contacts/import-label";
 import { parseSideFilter, type SideFilter } from "@/lib/people/sides";
+import {
+  exportAttendingHeadcount,
+  parseRsvpFilter,
+  rsvpStatusMatches,
+} from "@/lib/people/rsvp";
 
 export const RSVP_EXPORT_HEADERS = [
   "name",
   "phone",
   "email",
   "seats",
+  "headcount",
   "side",
   "rsvp_link",
   "rsvp_status",
@@ -29,6 +35,7 @@ export type RsvpExportRow = {
   phone: string;
   email: string;
   seats: string;
+  headcount: string;
   side: string;
   rsvp_link: string;
   rsvp_status: string;
@@ -40,6 +47,7 @@ type LoadedPerson = {
   phonesOriginal: string[];
   emails: string[];
   allocatedSeats: number | null;
+  rsvpHeadcount: number | null;
   side: GuestSide | null;
   rsvpToken: string | null;
   rsvpStatus: RsvpStatus | null;
@@ -167,12 +175,14 @@ export async function loadRsvpExport(
     list?: string;
     importId?: string;
     query?: string;
+    rsvp?: string;
   },
 ): Promise<{ rows: RsvpExportRow[]; filename: string }> {
   const importId = parseImportId(input.importId);
   const hasSide = Boolean(input.side);
   const sideFilter = parseSideFilter(input.side, undefined);
   const listOwner: ListOwnerFilter = parseListOwner(input.list);
+  const rsvpFilter = parseRsvpFilter(input.rsvp);
   const query = input.query?.trim() ?? "";
 
   const [guests, inbox, trashContacts, importRecord] = await Promise.all([
@@ -188,6 +198,11 @@ export async function loadRsvpExport(
         rsvpToken: true,
         rsvpStatus: true,
         pipelineStatus: true,
+        rsvpResponses: {
+          orderBy: { respondedAt: "desc" as const },
+          take: 1,
+          select: { headcount: true },
+        },
         contact: {
           select: {
             phonesE164: true,
@@ -255,6 +270,7 @@ export async function loadRsvpExport(
           ? [guest.email]
           : [],
       allocatedSeats: guest.allocatedSeats,
+      rsvpHeadcount: guest.rsvpResponses[0]?.headcount ?? null,
       side: guest.side,
       rsvpToken: guest.rsvpToken,
       rsvpStatus: guest.rsvpStatus,
@@ -268,6 +284,7 @@ export async function loadRsvpExport(
       phonesOriginal: contact.phonesOriginal,
       emails: contact.emails,
       allocatedSeats: null,
+      rsvpHeadcount: null,
       side: null,
       rsvpToken: null,
       rsvpStatus: null,
@@ -281,6 +298,7 @@ export async function loadRsvpExport(
       phonesOriginal: contact.phonesOriginal,
       emails: contact.emails,
       allocatedSeats: null,
+      rsvpHeadcount: null,
       side: null,
       rsvpToken: null,
       rsvpStatus: null,
@@ -299,6 +317,9 @@ export async function loadRsvpExport(
         return false;
       }
     } else if (!inSideFilter(person, sideFilter)) {
+      return false;
+    }
+    if (!rsvpStatusMatches(person.rsvpStatus, rsvpFilter)) {
       return false;
     }
     if (
@@ -332,6 +353,7 @@ export async function loadRsvpExport(
     phone: person.phonesE164[0] ?? person.phonesOriginal[0] ?? "",
     email: person.emails[0] ?? "",
     seats: person.allocatedSeats != null ? String(person.allocatedSeats) : "",
+    headcount: exportAttendingHeadcount(person),
     side: sideName(person.side),
     rsvp_link: rsvpLink(input.origin, person.rsvpToken),
     rsvp_status: rsvpStatusLabel(person.rsvpStatus),
@@ -339,6 +361,8 @@ export async function loadRsvpExport(
 
   const label = importRecord
     ? importRecord.nickname.trim() || importRecord.filename
-    : sideFilter;
+    : rsvpFilter !== "all"
+      ? `${sideFilter}-${rsvpFilter}`
+      : sideFilter;
   return { rows, filename: rsvpExportFilename(label) };
 }

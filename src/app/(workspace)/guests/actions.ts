@@ -17,12 +17,20 @@ import {
   toggleContactTag,
   triageContact,
   updateGuestAllocation,
+  updatePersonDetails,
 } from "@/lib/people/assign";
+import { createManualContact } from "@/lib/people/create-contact";
 import {
   isAssignableSide,
   type AssignableSide,
 } from "@/lib/people/sides";
+import { markRsvpSent } from "@/lib/people/rsvp";
 import { requireCurrentWedding } from "@/lib/wedding";
+
+function revalidatePeopleSurfaces() {
+  revalidatePath("/guests");
+  revalidatePath("/", "layout");
+}
 
 export type PeopleActionResult =
   | {
@@ -39,6 +47,31 @@ function fail(error: unknown): PeopleActionResult {
   return { ok: false, message };
 }
 
+export async function createContactAction(input: {
+  fullName: string;
+  phone?: string;
+  email?: string;
+  side: AssignableSide;
+}): Promise<PeopleActionResult> {
+  if (!isAssignableSide(input.side)) {
+    return { ok: false, message: "Pick who this person belongs with." };
+  }
+  try {
+    const wedding = await requireCurrentWedding();
+    const created = await createManualContact(prisma, {
+      weddingId: wedding.id,
+      fullName: input.fullName,
+      phone: input.phone,
+      email: input.email,
+      side: input.side,
+    });
+    revalidatePeopleSurfaces();
+    return { ok: true, contactId: created.id };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
 export async function assignContactAction(
   contactId: string,
   side: AssignableSide,
@@ -48,7 +81,7 @@ export async function assignContactAction(
   }
   try {
     const result = await assignContactToSide(prisma, { contactId, side });
-    revalidatePath("/guests");
+    revalidatePeopleSurfaces();
     return {
       ok: true,
       contactId: result.contactId,
@@ -65,7 +98,7 @@ export async function excludeContactAction(
 ): Promise<PeopleActionResult> {
   try {
     const result = await excludeContact(prisma, { contactId });
-    revalidatePath("/guests");
+    revalidatePeopleSurfaces();
     return {
       ok: true,
       contactId: result.contactId,
@@ -84,7 +117,7 @@ export async function undoPeopleAction(input: {
 }): Promise<PeopleActionResult> {
   try {
     await undoPipelineDecision(prisma, input);
-    revalidatePath("/guests");
+    revalidatePeopleSurfaces();
     return { ok: true, contactId: input.contactId };
   } catch (error) {
     return fail(error);
@@ -105,7 +138,7 @@ export async function changeGuestSideAction(
       weddingId: wedding.id,
       side,
     });
-    revalidatePath("/guests");
+    revalidatePeopleSurfaces();
     return { ok: true };
   } catch (error) {
     return fail(error);
@@ -118,7 +151,7 @@ export async function excludeGuestAction(
   try {
     const wedding = await requireCurrentWedding();
     await excludeGuest(prisma, { guestId, weddingId: wedding.id });
-    revalidatePath("/guests");
+    revalidatePeopleSurfaces();
     return { ok: true };
   } catch (error) {
     return fail(error);
@@ -138,7 +171,29 @@ export async function updateAllocationAction(input: {
       allocatedSeats: input.allocatedSeats,
       plusOnesAllowed: input.plusOnesAllowed,
     });
-    revalidatePath("/guests");
+    revalidatePeopleSurfaces();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function updatePersonDetailsAction(input: {
+  contactId: string | null;
+  guestId: string | null;
+  displayName: string;
+  allocatedSeats?: number;
+}): Promise<PeopleActionResult> {
+  try {
+    const wedding = await requireCurrentWedding();
+    await updatePersonDetails(prisma, {
+      weddingId: wedding.id,
+      contactId: input.contactId,
+      guestId: input.guestId,
+      displayName: input.displayName,
+      allocatedSeats: input.allocatedSeats,
+    });
+    revalidatePeopleSurfaces();
     return { ok: true };
   } catch (error) {
     return fail(error);
@@ -161,7 +216,7 @@ export async function bulkUpdateGuestsAction(input: {
       side: input.side,
       allocatedSeats: input.allocatedSeats,
     });
-    revalidatePath("/guests");
+    revalidatePeopleSurfaces();
     return { ok: true };
   } catch (error) {
     return fail(error);
@@ -190,7 +245,7 @@ export async function saveGuestDrawerAction(input: {
       allocatedSeats: input.allocatedSeats,
       plusOnesAllowed: input.plusOnesAllowed,
     });
-    revalidatePath("/guests");
+    revalidatePeopleSurfaces();
     return { ok: true };
   } catch (error) {
     return fail(error);
@@ -213,7 +268,7 @@ export async function setPeopleListAction(input: {
       guestIds: input.guestIds,
       side: input.side,
     });
-    revalidatePath("/guests");
+    revalidatePeopleSurfaces();
     return { ok: true };
   } catch (error) {
     return fail(error);
@@ -310,9 +365,33 @@ export async function bulkTriageAction(input: {
       guestIds: input.guestIds,
       next: input.next,
     });
-    revalidatePath("/guests");
+    revalidatePeopleSurfaces();
     return { ok: true };
   } catch (error) {
     return fail(error);
+  }
+}
+
+export type MarkRsvpSentResult =
+  | { ok: true; changed: boolean }
+  | { ok: false; message: string };
+
+export async function markRsvpSentAction(
+  guestId: string,
+): Promise<MarkRsvpSentResult> {
+  try {
+    const wedding = await requireCurrentWedding();
+    const result = await markRsvpSent(prisma, {
+      weddingId: wedding.id,
+      guestId,
+    });
+    if (result.changed) {
+      revalidatePeopleSurfaces();
+    }
+    return { ok: true, changed: result.changed };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Could not mark this RSVP sent.";
+    return { ok: false, message };
   }
 }

@@ -1,37 +1,177 @@
 "use client";
 
+import { RsvpStatus } from "@prisma/client";
 import { useId, useState } from "react";
 import {
   excludeContactAction,
   excludeGuestAction,
+  markRsvpSentAction,
   setPersonPipelineAction,
   triageContactAction,
+  updatePersonDetailsAction,
 } from "@/app/(workspace)/guests/actions";
 import type { PersonRow } from "@/app/(workspace)/guests/types";
 import { Sheet } from "@/components/sheet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { coupleRsvpLabel, fillRsvpMessage } from "@/lib/people/rsvp";
 import {
   displayPhone,
   pipelineBadgeVariant,
   pipelineLabel,
 } from "@/lib/pipeline";
 
+function rsvpBadgeVariant(
+  status: RsvpStatus,
+): "outline" | "maybe" | "success" | "danger" | "invite" {
+  switch (status) {
+    case RsvpStatus.ATTENDING:
+      return "success";
+    case RsvpStatus.DECLINED:
+      return "danger";
+    case RsvpStatus.PENDING:
+      return "maybe";
+    case RsvpStatus.NOT_SENT:
+      return "outline";
+    case RsvpStatus.MAYBE:
+      return "invite";
+  }
+}
+
 export function PersonDrawer({
   person,
+  whatsappTemplate,
   onClose,
   onAssigned,
 }: {
   person: PersonRow;
+  whatsappTemplate: string;
   onClose: () => void;
   onAssigned: (message: string) => void;
 }) {
   const titleId = useId();
+  const nameId = useId();
+  const seatsId = useId();
+  const [displayName, setDisplayName] = useState(person.displayName);
+  const [savedName, setSavedName] = useState(person.displayName);
+  const [seats, setSeats] = useState(
+    person.allocatedSeats != null ? String(person.allocatedSeats) : "1",
+  );
+  const [savedSeats, setSavedSeats] = useState(
+    person.allocatedSeats != null ? String(person.allocatedSeats) : "1",
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState<"link" | "whatsapp" | null>(null);
+  const dirty =
+    displayName.trim() !== savedName.trim() ||
+    (person.guestId != null && seats !== savedSeats);
 
   const phones =
     person.phonesE164.length > 0 ? person.phonesE164 : person.phonesOriginal;
+
+  function rsvpUrl(): string {
+    if (!person.rsvpToken) {
+      return "";
+    }
+    return `${window.location.origin}/rsvp/${person.rsvpToken}`;
+  }
+
+  async function copyToClipboard(text: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function afterCopy(kind: "link" | "whatsapp") {
+    if (!person.guestId) {
+      return;
+    }
+    const result = await markRsvpSentAction(person.guestId);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    setCopied(kind);
+    onAssigned(
+      result.changed
+        ? kind === "whatsapp"
+          ? `${displayName.trim() || person.displayName} · copied WhatsApp · Awaiting`
+          : `${displayName.trim() || person.displayName} · copied RSVP link · Awaiting`
+        : kind === "whatsapp"
+          ? `${displayName.trim() || person.displayName} · copied WhatsApp`
+          : `${displayName.trim() || person.displayName} · copied RSVP link`,
+    );
+  }
+
+  async function copyLink() {
+    const url = rsvpUrl();
+    if (!url || busy) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const ok = await copyToClipboard(url);
+      if (!ok) {
+        setError("Could not copy. Select the link and copy it yourself.");
+        return;
+      }
+      await afterCopy("link");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyWhatsApp() {
+    const url = rsvpUrl();
+    if (!url || busy) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const text = fillRsvpMessage(whatsappTemplate, {
+        name: displayName.trim() || person.displayName,
+        rsvp_link: url,
+      });
+      const ok = await copyToClipboard(text);
+      if (!ok) {
+        setError("Could not copy. Select the message and copy it yourself.");
+        return;
+      }
+      await afterCopy("whatsapp");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function markSent() {
+    if (!person.guestId || busy) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const result = await markRsvpSentAction(person.guestId);
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+      onAssigned(
+        result.changed
+          ? `${person.displayName} · Awaiting`
+          : `${person.displayName} · already ${coupleRsvpLabel(person.rsvpStatus)?.toLowerCase() ?? "updated"}`,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function movePerson(next: "INVITE" | "MAYBE" | "EXCLUDE") {
     if (busy) {
@@ -69,6 +209,44 @@ export function PersonDrawer({
     }
   }
 
+  async function saveDetails() {
+    if (busy) {
+      return;
+    }
+    const nextName = displayName.trim();
+    let allocatedSeats: number | undefined;
+    if (person.guestId) {
+      allocatedSeats = Number.parseInt(seats, 10);
+      if (!Number.isInteger(allocatedSeats) || allocatedSeats < 1) {
+        setError("Seats must be at least 1.");
+        return;
+      }
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const result = await updatePersonDetailsAction({
+        contactId: person.contactId,
+        guestId: person.guestId,
+        displayName: nextName,
+        allocatedSeats,
+      });
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+      setDisplayName(nextName);
+      setSavedName(nextName);
+      if (allocatedSeats !== undefined) {
+        setSeats(String(allocatedSeats));
+        setSavedSeats(String(allocatedSeats));
+      }
+      onAssigned(`${nextName} · saved`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <Sheet labelledBy={titleId} onClose={onClose}>
       <div className="flex items-start justify-between gap-4">
@@ -76,10 +254,51 @@ export function PersonDrawer({
           id={titleId}
           className="text-2xl font-medium leading-tight tracking-tight md:text-[28px]"
         >
-          {person.displayName}
+          {displayName.trim() || person.displayName}
         </h2>
         <Button data-sheet-close variant="ghost" size="sm" onClick={onClose}>
           Close
+        </Button>
+      </div>
+      <div className="mt-8 space-y-5">
+        <div>
+          <Label htmlFor={nameId}>Name</Label>
+          <Input
+            id={nameId}
+            name="displayName"
+            className="mt-2"
+            value={displayName}
+            autoComplete="off"
+            onChange={(event) => setDisplayName(event.target.value)}
+          />
+        </div>
+        {person.guestId ? (
+          <div>
+            <Label htmlFor={seatsId}>Seats</Label>
+            <Input
+              id={seatsId}
+              name="allocatedSeats"
+              type="number"
+              min={1}
+              step={1}
+              inputMode="numeric"
+              className="mt-2"
+              value={seats}
+              onChange={(event) => setSeats(event.target.value)}
+            />
+            {person.rsvpHeadcount != null ? (
+              <p className="mt-1 text-sm tabular-nums text-ink-muted">
+                {person.rsvpHeadcount} attending
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        <Button
+          type="button"
+          onClick={() => void saveDetails()}
+          disabled={busy || !dirty}
+        >
+          Save Changes
         </Button>
       </div>
       <dl className="mt-8 space-y-5 text-[15px] leading-6">
@@ -103,7 +322,75 @@ export function PersonDrawer({
             </Badge>
           </dd>
         </div>
+        {person.guestId ? (
+          <>
+            <div>
+              <dt className="text-sm text-ink-muted">RSVP</dt>
+              <dd className="mt-2">
+                {person.rsvpStatus ? (
+                  <Badge variant={rsvpBadgeVariant(person.rsvpStatus)}>
+                    {coupleRsvpLabel(person.rsvpStatus)}
+                  </Badge>
+                ) : (
+                  "—"
+                )}
+              </dd>
+            </div>
+            {person.rsvpMeals.length > 0 ? (
+              <div>
+                <dt className="text-sm text-ink-muted">Meals</dt>
+                <dd className="mt-1 text-ink">
+                  {person.rsvpMeals.map((meal) => {
+                    const who = meal.guestLabel ? `${meal.guestLabel}: ` : "";
+                    const qty = meal.quantity > 1 ? ` × ${meal.quantity}` : "";
+                    return `${who}${meal.name}${qty}`;
+                  }).join(" · ")}
+                </dd>
+              </div>
+            ) : null}
+            {person.rsvpMessage ? (
+              <div>
+                <dt className="text-sm text-ink-muted">Note</dt>
+                <dd className="mt-1 whitespace-pre-wrap text-ink">
+                  {person.rsvpMessage}
+                </dd>
+              </div>
+            ) : null}
+          </>
+        ) : null}
       </dl>
+
+      {person.guestId && person.rsvpToken ? (
+        <div className="mt-8 flex flex-col gap-2">
+          <p className="text-sm font-medium">Share RSVP</p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void copyLink()}
+            disabled={busy}
+          >
+            {copied === "link" ? "Copied RSVP Link" : "Copy RSVP Link"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void copyWhatsApp()}
+            disabled={busy}
+          >
+            {copied === "whatsapp" ? "Copied WhatsApp" : "Copy WhatsApp"}
+          </Button>
+          {person.rsvpStatus === RsvpStatus.NOT_SENT ? (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => void markSent()}
+              disabled={busy}
+            >
+              Mark Sent
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="mt-8 flex flex-col gap-2">
         <p className="text-sm font-medium">Send to…</p>

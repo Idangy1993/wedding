@@ -1,4 +1,5 @@
-import type { GuestSide, PipelineStatus } from "@prisma/client";
+import type { GuestSide, PipelineStatus, RsvpStatus } from "@prisma/client";
+import type { RsvpMealRow } from "@/lib/people/rsvp";
 
 export type PersonRow = {
   kind: "contact" | "guest";
@@ -17,6 +18,11 @@ export type PersonRow = {
   importId: string | null;
   allocatedSeats: number | null;
   plusOnesAllowed: number | null;
+  rsvpToken: string | null;
+  rsvpStatus: RsvpStatus | null;
+  rsvpHeadcount: number | null;
+  rsvpMeals: RsvpMealRow[];
+  rsvpMessage: string | null;
 };
 
 export type PeopleCounts = {
@@ -28,6 +34,9 @@ export type PeopleCounts = {
   partnerB: number;
   together: number;
   headcount: number;
+  attendingHeadcount: number;
+  invitedSeats: number;
+  venueCapacity: number | null;
 };
 
 export type OwnerCounts = {

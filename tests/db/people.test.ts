@@ -5,12 +5,15 @@ import {
   assignContactToSide,
   bulkUpdateGuests,
   changeGuestSide,
+  createGuestFromName,
   setGuestPipeline,
   setPeopleListOwner,
   togetherCount,
   toggleContactTag,
   updateGuestAllocation,
+  updatePersonDetails,
 } from "@/lib/people/assign";
+import { contactFingerprint } from "@/lib/contacts/fingerprint";
 import { prisma } from "../setup";
 
 async function seedContact() {
@@ -222,5 +225,130 @@ test("setGuestPipeline switches Invite and Maybe", async () => {
     where: { id: result.createdGuestId! },
   });
   expect(guest?.pipelineStatus).toBe(PipelineStatus.MAYBE);
+});
+
+test("updatePersonDetails renames a review contact and stamps fingerprint", async () => {
+  const { wedding, contact } = await seedContact();
+  await updatePersonDetails(prisma, {
+    weddingId: wedding.id,
+    contactId: contact.id,
+    guestId: null,
+    displayName: "Hila Barak",
+  });
+  const updated = await prisma.contact.findUnique({ where: { id: contact.id } });
+  expect(updated?.fullName).toBe("Hila Barak");
+  expect(updated?.givenName).toBe("Hila");
+  expect(updated?.familyName).toBe("Barak");
+  expect(updated?.fingerprint).toBe(
+    contactFingerprint({
+      fullName: "Hila Barak",
+      givenName: "Hila",
+      familyName: "Barak",
+      phonesE164: contact.phonesE164,
+      emails: contact.emails,
+    }),
+  );
+});
+
+test("updatePersonDetails writes guest and contact names plus seats", async () => {
+  const { wedding, contact } = await seedContact();
+  const assigned = await assignContactToSide(prisma, {
+    contactId: contact.id,
+    side: GuestSide.PARTNER_A,
+  });
+  await updatePersonDetails(prisma, {
+    weddingId: wedding.id,
+    contactId: contact.id,
+    guestId: assigned.createdGuestId,
+    displayName: "Hila Barak",
+    allocatedSeats: 3,
+  });
+  const guest = await prisma.guest.findUnique({
+    where: { id: assigned.createdGuestId! },
+  });
+  const updated = await prisma.contact.findUnique({ where: { id: contact.id } });
+  expect(guest?.displayName).toBe("Hila Barak");
+  expect(guest?.givenName).toBe("Hila");
+  expect(guest?.familyName).toBe("Barak");
+  expect(guest?.allocatedSeats).toBe(3);
+  expect(updated?.fullName).toBe("Hila Barak");
+});
+
+test("updatePersonDetails can rename a guest with no contact", async () => {
+  const { wedding } = await seedContact();
+  const guest = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Aunt Shira",
+    givenName: "Shira",
+    familyName: null,
+    side: GuestSide.PARTNER_A,
+  });
+  await updatePersonDetails(prisma, {
+    weddingId: wedding.id,
+    contactId: null,
+    guestId: guest.id,
+    displayName: "Shira Levi",
+    allocatedSeats: 2,
+  });
+  const updated = await prisma.guest.findUnique({ where: { id: guest.id } });
+  expect(updated?.displayName).toBe("Shira Levi");
+  expect(updated?.givenName).toBe("Shira");
+  expect(updated?.familyName).toBe("Levi");
+  expect(updated?.allocatedSeats).toBe(2);
+  expect(updated?.contactId).toBeNull();
+});
+
+test("updatePersonDetails rejects a blank name, bad seats, and a fingerprint clash", async () => {
+  const { wedding, contact } = await seedContact();
+  await expect(
+    updatePersonDetails(prisma, {
+      weddingId: wedding.id,
+      contactId: contact.id,
+      guestId: null,
+      displayName: "   ",
+    }),
+  ).rejects.toThrow("Add a name.");
+
+  const assigned = await assignContactToSide(prisma, {
+    contactId: contact.id,
+    side: GuestSide.PARTNER_A,
+  });
+  await expect(
+    updatePersonDetails(prisma, {
+      weddingId: wedding.id,
+      contactId: contact.id,
+      guestId: assigned.createdGuestId,
+      displayName: "Hila Bar",
+      allocatedSeats: 0,
+    }),
+  ).rejects.toThrow("Seats must be at least 1.");
+
+  await prisma.contact.create({
+    data: {
+      weddingId: wedding.id,
+      fullName: "Gilad Noy",
+      givenName: "Gilad",
+      familyName: "Noy",
+      emails: [],
+      phonesOriginal: ["054-303-4040"],
+      phonesE164: ["+972543034040"],
+      fingerprint: contactFingerprint({
+        fullName: "Gilad Noy",
+        givenName: "Gilad",
+        familyName: "Noy",
+        phonesE164: ["+972543034040"],
+        emails: [],
+      }),
+      pipelineStatus: PipelineStatus.INBOX,
+    },
+  });
+  await expect(
+    updatePersonDetails(prisma, {
+      weddingId: wedding.id,
+      contactId: contact.id,
+      guestId: assigned.createdGuestId,
+      displayName: "Gilad Noy",
+    }),
+  ).rejects.toThrow("Someone else already has this name and number.");
 });
 

@@ -1,7 +1,8 @@
 import { GuestSide, PipelineStatus } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
-import { LIST_TAG } from "@/lib/contacts/import-label";
+import { hasImportTag, LIST_TAG } from "@/lib/contacts/import-label";
+import { deleteImportedList } from "@/lib/contacts/imported-lists";
 import { saveContactImport } from "@/lib/contacts/save-import";
 import { prisma } from "../setup";
 
@@ -103,4 +104,75 @@ test("merges a person already on the other list without duplicating", async () =
   expect(third.mergedCount).toBe(0);
   expect(third.duplicateCount).toBe(1);
   expect(await prisma.contact.count({ where: { weddingId: id } })).toBe(1);
+});
+
+test("deleteImportedList removes contacts and guests from that list", async () => {
+  const id = await weddingId();
+  const saved = await saveContactImport(prisma, {
+    weddingId: id,
+    filename: "iphone.vcf",
+    text: VCF,
+  });
+  const contact = await prisma.contact.findFirst({
+    where: { weddingId: id },
+    select: { id: true },
+  });
+  expect(contact).toBeTruthy();
+  await prisma.guest.create({
+    data: {
+      weddingId: id,
+      contactId: contact?.id,
+      displayName: "Noa Shapiro",
+      pipelineStatus: PipelineStatus.INVITE,
+      side: GuestSide.PARTNER_A,
+      rsvpToken: randomUUID(),
+    },
+  });
+
+  await deleteImportedList(prisma, {
+    weddingId: id,
+    importId: saved.importId,
+  });
+
+  expect(await prisma.contact.count({ where: { weddingId: id } })).toBe(0);
+  expect(await prisma.guest.count({ where: { weddingId: id } })).toBe(0);
+  expect(await prisma.contactImport.count({ where: { weddingId: id } })).toBe(
+    0,
+  );
+});
+
+test("deleteImportedList keeps a person who is also on another list", async () => {
+  const id = await weddingId();
+  const first = await saveContactImport(prisma, {
+    weddingId: id,
+    filename: "idan.vcf",
+    text: VCF,
+    nickname: "Idan’s iPhone",
+    listSide: GuestSide.PARTNER_A,
+  });
+  const second = await saveContactImport(prisma, {
+    weddingId: id,
+    filename: "noam.vcf",
+    text: VCF,
+    nickname: "Noam’s Google",
+    listSide: GuestSide.PARTNER_B,
+  });
+
+  await deleteImportedList(prisma, {
+    weddingId: id,
+    importId: second.importId,
+  });
+
+  const stored = await prisma.contact.findMany({ where: { weddingId: id } });
+  expect(stored).toHaveLength(1);
+  expect(stored[0]?.heuristicTags).toContain(LIST_TAG.PARTNER_A);
+  expect(hasImportTag(stored[0]?.heuristicTags ?? [], first.importId)).toBe(
+    true,
+  );
+  expect(hasImportTag(stored[0]?.heuristicTags ?? [], second.importId)).toBe(
+    false,
+  );
+  expect(
+    await prisma.contactImport.count({ where: { weddingId: id } }),
+  ).toBe(1);
 });

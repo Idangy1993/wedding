@@ -2,6 +2,7 @@ import { GuestSide, PipelineStatus, Prisma, type PrismaClient } from "@prisma/cl
 import { randomUUID } from "node:crypto";
 import { applyPipelineDecision } from "@/lib/contacts/triage";
 import { assembleContact, personDisplayName } from "@/lib/contacts/assemble";
+import { contactFingerprint } from "@/lib/contacts/fingerprint";
 import {
   addImportTag,
   addListTag,
@@ -333,6 +334,132 @@ export async function updateGuestAllocation(
       plusOnesAllowed: input.plusOnesAllowed,
     },
   });
+}
+
+function splitPersonName(raw: string): {
+  displayName: string;
+  givenName: string | null;
+  familyName: string | null;
+} {
+  const displayName = personDisplayName({ fullName: raw });
+  if (displayName === "No name") {
+    throw new Error("Add a name.");
+  }
+  const parts = displayName.split(" ");
+  const givenName = parts[0] ?? displayName;
+  const familyName = parts.length > 1 ? parts.slice(1).join(" ") : null;
+  return { displayName, givenName, familyName };
+}
+
+export async function updatePersonDetails(
+  db: PrismaClient,
+  input: {
+    weddingId: string;
+    contactId: string | null;
+    guestId: string | null;
+    displayName: string;
+    allocatedSeats?: number;
+  },
+) {
+  if (!input.contactId && !input.guestId) {
+    throw new Error("Could not update this person.");
+  }
+  const names = splitPersonName(input.displayName);
+  if (
+    input.allocatedSeats !== undefined &&
+    (!Number.isInteger(input.allocatedSeats) || input.allocatedSeats < 1)
+  ) {
+    throw new Error("Seats must be at least 1.");
+  }
+
+  let guest = input.guestId
+    ? await db.guest.findFirst({
+        where: { id: input.guestId, weddingId: input.weddingId },
+        select: { id: true, contactId: true },
+      })
+    : null;
+  if (input.guestId && !guest) {
+    throw new Error("Guest not found.");
+  }
+
+  const contactId = input.contactId ?? guest?.contactId ?? null;
+  const contact = contactId
+    ? await db.contact.findFirst({
+        where: { id: contactId, weddingId: input.weddingId },
+        select: {
+          id: true,
+          phonesE164: true,
+          emails: true,
+        },
+      })
+    : null;
+  if (contactId && !contact) {
+    throw new Error("Person not found.");
+  }
+
+  if (!guest && contact) {
+    guest = await db.guest.findFirst({
+      where: { contactId: contact.id, weddingId: input.weddingId },
+      select: { id: true, contactId: true },
+    });
+  }
+
+  try {
+    await db.$transaction(async (tx) => {
+      if (guest) {
+        await tx.guest.update({
+          where: { id: guest.id },
+          data: {
+            displayName: names.displayName,
+            givenName: names.givenName,
+            familyName: names.familyName,
+            ...(input.allocatedSeats !== undefined
+              ? { allocatedSeats: input.allocatedSeats }
+              : {}),
+          },
+        });
+      }
+      if (contact) {
+        const fingerprint = contactFingerprint({
+          fullName: names.displayName,
+          givenName: names.givenName,
+          familyName: names.familyName,
+          phonesE164: contact.phonesE164,
+          emails: contact.emails,
+        });
+        const clash = await tx.contact.findFirst({
+          where: {
+            weddingId: input.weddingId,
+            fingerprint,
+            id: { not: contact.id },
+          },
+          select: { id: true },
+        });
+        if (clash) {
+          throw new Error("Someone else already has this name and number.");
+        }
+        await tx.contact.update({
+          where: { id: contact.id },
+          data: {
+            fullName: names.displayName,
+            givenName: names.givenName,
+            familyName: names.familyName,
+            fingerprint,
+          },
+        });
+      }
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      throw new Error("Someone else already has this name and number.");
+    }
+    throw error;
+  }
+
+  return { displayName: names.displayName };
 }
 
 export async function bulkUpdateGuests(

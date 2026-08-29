@@ -1,6 +1,6 @@
 "use client";
 
-import { GuestSide, PipelineStatus } from "@prisma/client";
+import { GuestSide, PipelineStatus, RsvpStatus } from "@prisma/client";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -22,10 +22,12 @@ import {
   bulkTriageAction,
   undoPeopleAction,
 } from "@/app/(workspace)/guests/actions";
+import { AddContactForm } from "@/app/(workspace)/guests/add-contact-form";
 import { PersonDrawer } from "@/app/(workspace)/guests/person-drawer";
 import {
   PersonInviteToggles,
   PersonListBadge,
+  PersonRowDismiss,
   PersonTagCapsules,
 } from "@/app/(workspace)/guests/person-row-labels";
 import type {
@@ -46,6 +48,14 @@ import {
   type QuickTag,
 } from "@/lib/contacts/import-label";
 import { personRowToneClass } from "@/lib/people/labels";
+import {
+  coupleRsvpLabel,
+  rsvpFilterToQuery,
+  rsvpInviteSummary,
+  RSVP_FILTER_TABS,
+  type RsvpCounts,
+  type RsvpFilter,
+} from "@/lib/people/rsvp";
 import {
   PEOPLE_FILTERS,
   peopleFilterLabel,
@@ -99,6 +109,7 @@ function sideHref(
     params.delete("side");
   }
   params.delete("status");
+  params.delete("rsvp");
   const qs = params.toString();
   return qs ? `${pathname}?${qs}` : pathname;
 }
@@ -119,12 +130,29 @@ function listHref(
   return qs ? `${pathname}?${qs}` : pathname;
 }
 
+function rsvpHref(
+  pathname: string,
+  searchParams: URLSearchParams,
+  filter: RsvpFilter,
+): string {
+  const params = new URLSearchParams(searchParams.toString());
+  const query = rsvpFilterToQuery(filter);
+  if (query) {
+    params.set("rsvp", query);
+  } else {
+    params.delete("rsvp");
+  }
+  const qs = params.toString();
+  return qs ? `${pathname}?${qs}` : pathname;
+}
+
 function exportHref(searchParams: URLSearchParams): string {
   const params = new URLSearchParams();
   const side = searchParams.get("side");
   const list = searchParams.get("list");
   const query = searchParams.get("q");
   const importId = searchParams.get("import");
+  const rsvp = searchParams.get("rsvp");
   if (side) {
     params.set("side", side);
   }
@@ -136,6 +164,9 @@ function exportHref(searchParams: URLSearchParams): string {
   }
   if (importId) {
     params.set("import", importId);
+  }
+  if (rsvp) {
+    params.set("rsvp", rsvp);
   }
   const qs = params.toString();
   return qs ? `/guests/export?${qs}` : "/guests/export";
@@ -158,6 +189,21 @@ function filterLabel(
       return partnerBName;
     case "together":
       return "Together";
+  }
+}
+
+function rsvpChipClass(status: RsvpStatus): string {
+  switch (status) {
+    case RsvpStatus.ATTENDING:
+      return "bg-success/15 text-success";
+    case RsvpStatus.DECLINED:
+      return "bg-danger/15 text-danger";
+    case RsvpStatus.PENDING:
+      return "bg-secondary text-ink-muted";
+    case RsvpStatus.NOT_SENT:
+      return "bg-transparent text-ink-muted ring-1 ring-inset ring-rule";
+    case RsvpStatus.MAYBE:
+      return "bg-[#F5E6C8] text-[#7A5A12]";
   }
 }
 
@@ -215,6 +261,8 @@ function useWindowVirtualSlice(count: number) {
 export function GuestWorkspace({
   people,
   sideFilter,
+  rsvpFilter,
+  rsvpCounts,
   listOwner,
   query,
   selectedId,
@@ -224,9 +272,12 @@ export function GuestWorkspace({
   partnerBName,
   addedCount = 0,
   fromImport = false,
+  whatsappTemplate,
 }: {
   people: PersonRow[];
   sideFilter: SideFilter;
+  rsvpFilter: RsvpFilter;
+  rsvpCounts: RsvpCounts;
   listOwner: ListOwnerFilter;
   query: string;
   selectedId: string | null;
@@ -236,6 +287,7 @@ export function GuestWorkspace({
   partnerBName: string;
   addedCount?: number;
   fromImport?: boolean;
+  whatsappTemplate: string;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -262,6 +314,7 @@ export function GuestWorkspace({
   const [pipelineOverrides, setPipelineOverrides] = useState<
     Record<string, PipelineStatus>
   >({});
+  const [addingContact, setAddingContact] = useState(false);
   const isMobile = useIsMobile();
   const prefersReducedMotion = usePrefersReducedMotion();
   const swipeEnabled = isMobile && !prefersReducedMotion;
@@ -338,6 +391,40 @@ export function GuestWorkspace({
       params.delete("person");
     });
   }, [replaceParams]);
+
+  function defaultAddSide(): AssignableSide | null {
+    if (listOwner === "partner_a") {
+      return GuestSide.PARTNER_A;
+    }
+    if (listOwner === "partner_b") {
+      return GuestSide.PARTNER_B;
+    }
+    if (listOwner === "shared") {
+      return GuestSide.SHARED;
+    }
+    return null;
+  }
+
+  function onContactCreated(contactId: string, side: AssignableSide) {
+    setAddingContact(false);
+    setStatusMessage("Added to Review.");
+    replaceParams((params) => {
+      params.delete("side");
+      params.delete("status");
+      params.delete("rsvp");
+      params.delete("q");
+      params.set(
+        "list",
+        side === GuestSide.PARTNER_A
+          ? "partner_a"
+          : side === GuestSide.PARTNER_B
+            ? "partner_b"
+            : "shared",
+      );
+      params.set("person", contactId);
+    });
+    router.refresh();
+  }
 
   const exclude = useCallback(
     async (person: PersonRow) => {
@@ -567,20 +654,24 @@ export function GuestWorkspace({
     ? hiddenIds.length > 0
       ? "Moved off this list"
       : "No one matches"
-    : ownerLabel
-      ? `No one on ${ownerLabel}’s list`
-      : "No one on this list";
+    : rsvpFilter !== "all"
+      ? "No one in this RSVP state"
+      : ownerLabel
+        ? `No one on ${ownerLabel}’s list`
+        : "No one on this list";
   const emptyBody = query
     ? hiddenIds.length > 0
       ? "They're on Invite, Maybe, or Trash. Clear search to keep reviewing."
       : "Clear search to see everyone on this list."
-    : ownerLabel
-      ? `Import into ${ownerLabel}, or choose All to see everyone.`
-      : isUnassigned
-      ? "Import a vCard or CSV. Invite or Maybe moves people off this list. Whoever stays is not invited."
-      : sideFilter === "trash"
-        ? "People you send to Trash land here."
-        : "Invite or Maybe from Review sends people here.";
+    : rsvpFilter !== "all"
+      ? "Choose All to see everyone on Invite."
+      : ownerLabel
+        ? `Import into ${ownerLabel}, or choose All to see everyone.`
+        : isUnassigned
+          ? "Import a vCard or CSV. Invite or Maybe moves people off this list. Whoever stays is not invited."
+          : sideFilter === "trash"
+            ? "People you send to Trash land here."
+            : "Invite or Maybe from Review sends people here.";
 
   async function runBulk(next: "INVITE" | "MAYBE" | "EXCLUDE") {
     const selected = rows.filter((row) => selectedIds.includes(row.id));
@@ -771,12 +862,16 @@ export function GuestWorkspace({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm tabular-nums text-ink-muted">
-            {query
+            {query || (sideFilter === "invite" && rsvpFilter !== "all")
               ? `${rows.length} shown`
               : currentList() === "unassigned"
                 ? `${displayCount("unassigned")} to review`
                 : currentList() === "invite"
-                  ? `${displayCount("invite")} on Invite`
+                  ? rsvpInviteSummary({
+                      attending: counts.attendingHeadcount,
+                      invited: counts.invitedSeats,
+                      hall: counts.venueCapacity,
+                    })
                   : currentList() === "maybe"
                     ? `${displayCount("maybe")} on Maybe`
                     : `${displayCount("trash")} in Trash`}
@@ -798,6 +893,14 @@ export function GuestWorkspace({
             disabled={busy || !redo}
           >
             Redo
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setAddingContact(true)}
+          >
+            Add contact
           </Button>
           <Link
             href={exportHref(searchParams)}
@@ -922,12 +1025,42 @@ export function GuestWorkspace({
           );
         })}
       </div>
+      {sideFilter === "invite" ? (
+        <div
+          className="mt-3 flex snap-x snap-mandatory flex-nowrap gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] md:flex-wrap md:overflow-visible [&::-webkit-scrollbar]:hidden"
+          role="tablist"
+          aria-label="RSVP"
+        >
+          {RSVP_FILTER_TABS.map((item) => {
+            const active = rsvpFilter === item.id;
+            return (
+              <Link
+                key={item.id}
+                href={rsvpHref(pathname, searchParams, item.id)}
+                role="tab"
+                aria-selected={active}
+                className={cn(
+                  "inline-flex min-h-11 shrink-0 snap-start items-center gap-2 rounded-md px-3 text-sm transition-colors",
+                  active
+                    ? "bg-ink text-canvas"
+                    : "bg-transparent text-ink-muted ring-1 ring-inset ring-rule hover:text-ink",
+                )}
+              >
+                {item.label}
+                <span className="tabular-nums text-oxide">
+                  {rsvpCounts[item.id]}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      ) : null}
       <p className="mt-2 hidden text-sm text-ink-muted md:block">
         Invite or Maybe. Whoever stays on Review is not invited. 1 Invite · 2
         Maybe · 3 Trash · Z Undo · Shift+Z Redo.
       </p>
       <p className="mt-2 text-sm text-ink-muted md:hidden">
-        Swipe right to Invite, left for Maybe. Trash is a button.
+        Swipe right to Invite, left for Maybe. × is Trash.
       </p>
 
       {showBulk && selectedIds.length > 0 ? (
@@ -995,6 +1128,13 @@ export function GuestWorkspace({
             >
               Clear Search
             </Link>
+          ) : rsvpFilter !== "all" ? (
+            <Link
+              href={rsvpHref(pathname, searchParams, "all")}
+              className={cn(buttonVariants({ variant: "outline" }), "mt-6 no-underline")}
+            >
+              Show All RSVPs
+            </Link>
           ) : ownerLabel ? (
             <Link
               href={listHref(pathname, searchParams, "all")}
@@ -1003,12 +1143,17 @@ export function GuestWorkspace({
               Show All
             </Link>
           ) : isUnassigned ? (
-            <Link
-              href="/import"
-              className={cn(buttonVariants(), "mt-6 no-underline")}
-            >
-              Import Guests
-            </Link>
+            <div className="mt-6 flex flex-wrap gap-2">
+              <Button type="button" onClick={() => setAddingContact(true)}>
+                Add contact
+              </Button>
+              <Link
+                href="/import"
+                className={cn(buttonVariants({ variant: "outline" }), "no-underline")}
+              >
+                Import Guests
+              </Link>
+            </div>
           ) : null}
         </div>
       ) : (
@@ -1061,15 +1206,22 @@ export function GuestWorkspace({
                   draggable={!isMobile}
                   onDragStart={(event) => onDragStart(event, person)}
                   className={cn(
-                    "flex min-h-12 w-full items-center gap-1 border-b border-rule py-3 pe-2 md:gap-3",
+                    "relative flex min-h-12 w-full items-center gap-1 border-b border-rule py-3 pe-2 md:gap-3",
+                    swipeEnabled && "pe-8",
                     personRowToneClass(pipeline),
                     active ? "ring-1 ring-inset ring-ink/15" : "hover:brightness-[0.98]",
                   )}
                 >
+                  {swipeEnabled ? (
+                    <PersonRowDismiss
+                      name={person.displayName}
+                      disabled={busy}
+                      onExclude={() => void exclude(person)}
+                    />
+                  ) : null}
                   {showBulk ? (
                     <label
                       className="flex size-11 shrink-0 items-center justify-center"
-                      onPointerDown={(event) => event.stopPropagation()}
                     >
                       <input
                         type="checkbox"
@@ -1105,6 +1257,18 @@ export function GuestWorkspace({
                       </p>
                     </button>
                     <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
+                      {person.rsvpStatus &&
+                      (pipeline === PipelineStatus.INVITE ||
+                        pipeline === PipelineStatus.MAYBE) ? (
+                        <span
+                          className={cn(
+                            "inline-flex h-6 min-h-6 items-center rounded-full px-2 text-[11px] font-medium leading-none",
+                            rsvpChipClass(person.rsvpStatus),
+                          )}
+                        >
+                          {coupleRsvpLabel(person.rsvpStatus)}
+                        </span>
+                      ) : null}
                       <PersonListBadge
                         tags={tags}
                         side={sideOf(person)}
@@ -1119,13 +1283,14 @@ export function GuestWorkspace({
                       />
                     </div>
                   </div>
-                  <PersonInviteToggles
-                    pipeline={pipeline}
-                    disabled={busy}
-                    compactOnMobile={swipeEnabled}
-                    onSetPipeline={(next) => void onSetPipeline(person, next)}
-                    onExclude={() => void exclude(person)}
-                  />
+                  {swipeEnabled ? null : (
+                    <PersonInviteToggles
+                      pipeline={pipeline}
+                      disabled={busy}
+                      onSetPipeline={(next) => void onSetPipeline(person, next)}
+                      onExclude={() => void exclude(person)}
+                    />
+                  )}
                 </div>
               </SwipeRow>
               </li>
@@ -1145,10 +1310,19 @@ export function GuestWorkspace({
         {statusMessage}
       </p>
 
-      {drawerPerson ? (
+      {addingContact ? (
+        <AddContactForm
+          partnerAName={partnerAName}
+          partnerBName={partnerBName}
+          defaultSide={defaultAddSide()}
+          onClose={() => setAddingContact(false)}
+          onCreated={onContactCreated}
+        />
+      ) : drawerPerson ? (
         <PersonDrawer
           key={drawerPerson.id}
           person={drawerPerson}
+          whatsappTemplate={whatsappTemplate}
           onClose={closeDrawer}
           onAssigned={(message) => {
             setStatusMessage(message);

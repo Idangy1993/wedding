@@ -36,8 +36,72 @@ test("exports invite guests with an RSVP link", async () => {
   expect(rows[0]?.name).toBe("Aunt Shira");
   expect(rows[0]?.side).toBe("Maya");
   expect(rows[0]?.seats).toBe("1");
+  expect(rows[0]?.headcount).toBe("");
   expect(rows[0]?.rsvp_link).toBe(
     `http://localhost:3000/rsvp/${guest.rsvpToken}`,
   );
   expect(rows[0]?.rsvp_status).toBe("not_sent");
+});
+
+test("export can keep only not-sent guests and uses attending headcount", async () => {
+  const wedding = await prisma.wedding.create({
+    data: {
+      ownerId: randomUUID(),
+      title: "Export Filter Test",
+      partnerAName: "Maya",
+      partnerBName: "Noam",
+      eventAt: new Date("2026-10-15T18:00:00Z"),
+    },
+  });
+  const waiting = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Waiting Guest",
+    givenName: "Waiting",
+    familyName: null,
+    side: GuestSide.PARTNER_A,
+  });
+  const coming = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Coming Guest",
+    givenName: "Coming",
+    familyName: null,
+    side: GuestSide.PARTNER_A,
+    allocatedSeats: 2,
+  });
+  await prisma.guest.update({
+    where: { id: coming.id },
+    data: { rsvpStatus: "ATTENDING" },
+  });
+  await prisma.rsvpResponse.create({
+    data: {
+      guestId: coming.id,
+      attending: true,
+      headcount: 2,
+    },
+  });
+
+  const notSent = await loadRsvpExport(prisma, {
+    weddingId: wedding.id,
+    origin: "http://localhost:3000",
+    partnerAName: "Maya",
+    partnerBName: "Noam",
+    side: "invite",
+    rsvp: "not_sent",
+  });
+  expect(notSent.filename).toBe("invite-not_sent-rsvp.csv");
+  expect(notSent.rows.map((row) => row.name)).toEqual(["Waiting Guest"]);
+  expect(notSent.rows[0]?.rsvp_link).toContain(waiting.rsvpToken);
+
+  const yes = await loadRsvpExport(prisma, {
+    weddingId: wedding.id,
+    origin: "http://localhost:3000",
+    partnerAName: "Maya",
+    partnerBName: "Noam",
+    side: "invite",
+    rsvp: "attending",
+  });
+  expect(yes.rows).toHaveLength(1);
+  expect(yes.rows[0]?.name).toBe("Coming Guest");
+  expect(yes.rows[0]?.seats).toBe("2");
+  expect(yes.rows[0]?.headcount).toBe("2");
 });

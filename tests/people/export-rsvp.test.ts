@@ -14,6 +14,7 @@ test("builds an RSVP CSV the dispatcher can mail-merge", () => {
       phone: "+972521112233",
       email: "dana@example.com",
       seats: "2",
+      headcount: "",
       side: "Maya",
       rsvp_link: "http://localhost:3000/rsvp/seed-token-dana-levi",
       rsvp_status: "not_sent",
@@ -21,7 +22,7 @@ test("builds an RSVP CSV the dispatcher can mail-merge", () => {
   ]);
   expect(csv.startsWith("\uFEFF")).toBe(true);
   expect(csv).toContain(
-    "name,phone,email,seats,side,rsvp_link,rsvp_status",
+    "name,phone,email,seats,headcount,side,rsvp_link,rsvp_status",
   );
   expect(csv).toContain("Dana Levi");
   expect(csv).toContain("http://localhost:3000/rsvp/seed-token-dana-levi");
@@ -34,6 +35,7 @@ test("quotes commas and quotes in names", () => {
       phone: "",
       email: "",
       seats: "1",
+      headcount: "",
       side: "",
       rsvp_link: "",
       rsvp_status: "",

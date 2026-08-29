@@ -4,6 +4,7 @@ import {
   addImportTag,
   addListTag,
   importTag,
+  isImportTag,
   parseNickname,
   stripImportTag,
 } from "@/lib/contacts/import-label";
@@ -159,20 +160,48 @@ export async function deleteImportedList(
   if (!owned) {
     throw new Error("List not found.");
   }
-  const tagged = await db.contact.findMany({
+  const tag = importTag(input.importId);
+  const contacts = await db.contact.findMany({
     where: {
       weddingId: input.weddingId,
-      heuristicTags: { has: importTag(input.importId) },
+      OR: [{ importId: input.importId }, { heuristicTags: { has: tag } }],
     },
-    select: { id: true, heuristicTags: true },
+    select: { id: true, importId: true, heuristicTags: true },
   });
-  for (const contact of tagged) {
-    await db.contact.update({
-      where: { id: contact.id },
-      data: {
-        heuristicTags: stripImportTag(contact.heuristicTags, input.importId),
-      },
-    });
+  const keep: Array<{ id: string; importId: string | null; tags: string[] }> =
+    [];
+  const removeIds: string[] = [];
+  for (const contact of contacts) {
+    const tags = stripImportTag(contact.heuristicTags, input.importId);
+    if (tags.some(isImportTag)) {
+      keep.push({
+        id: contact.id,
+        importId:
+          contact.importId === input.importId ? null : contact.importId,
+        tags,
+      });
+    } else {
+      removeIds.push(contact.id);
+    }
   }
-  await db.contactImport.delete({ where: { id: input.importId } });
+
+  await db.$transaction(async (tx) => {
+    if (removeIds.length > 0) {
+      await tx.guest.deleteMany({
+        where: { contactId: { in: removeIds } },
+      });
+      await tx.contact.deleteMany({
+        where: { id: { in: removeIds } },
+      });
+    }
+    await Promise.all(
+      keep.map((contact) =>
+        tx.contact.update({
+          where: { id: contact.id },
+          data: { heuristicTags: contact.tags, importId: contact.importId },
+        }),
+      ),
+    );
+    await tx.contactImport.delete({ where: { id: input.importId } });
+  });
 }

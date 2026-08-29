@@ -1,6 +1,7 @@
 "use client";
 
 import { GuestSide, PipelineStatus } from "@prisma/client";
+import { X } from "lucide-react";
 import {
   LIST_TAG,
   QUICK_TAGS,
@@ -72,7 +73,6 @@ export function PersonTagCapsules({
       className="flex min-w-0 flex-wrap items-center gap-1"
       aria-label="Labels"
       onClick={(event) => event.stopPropagation()}
-      onPointerDown={(event) => event.stopPropagation()}
     >
       {QUICK_TAGS.map((tag) => {
         const on = tags.includes(tag);
@@ -101,20 +101,17 @@ export function PersonInviteToggles({
   disabled,
   onSetPipeline,
   onExclude,
-  compactOnMobile,
 }: {
   pipeline: PipelineStatus;
   disabled?: boolean;
   onSetPipeline: (pipeline: "INVITE" | "MAYBE") => void;
   onExclude?: () => void;
-  compactOnMobile?: boolean;
 }) {
   return (
     <div
       className="flex shrink-0 flex-nowrap items-center gap-1.5"
       aria-label="Invite status"
       onClick={(event) => event.stopPropagation()}
-      onPointerDown={(event) => event.stopPropagation()}
     >
       <button
         type="button"
@@ -122,7 +119,6 @@ export function PersonInviteToggles({
         aria-pressed={pipeline === PipelineStatus.INVITE}
         className={cn(
           STATUS_CHIP,
-          compactOnMobile && "max-md:hidden",
           pipeline === PipelineStatus.INVITE
             ? "bg-oxide text-canvas"
             : "bg-oxide/15 text-oxide hover:bg-oxide/25",
@@ -137,7 +133,6 @@ export function PersonInviteToggles({
         aria-pressed={pipeline === PipelineStatus.MAYBE}
         className={cn(
           STATUS_CHIP,
-          compactOnMobile && "max-md:hidden",
           pipeline === PipelineStatus.MAYBE
             ? "bg-[#C4A035] text-[#1A1408]"
             : "bg-[#F5E6C8] text-[#7A5A12] hover:bg-[#EED9A8]",
@@ -153,7 +148,6 @@ export function PersonInviteToggles({
           aria-pressed={pipeline === PipelineStatus.EXCLUDE}
           className={cn(
             STATUS_CHIP,
-            compactOnMobile && "max-md:h-11 max-md:min-h-11 max-md:px-3",
             pipeline === PipelineStatus.EXCLUDE
               ? "bg-danger text-canvas"
               : "bg-danger/10 text-danger hover:bg-danger/15",
@@ -164,5 +158,30 @@ export function PersonInviteToggles({
         </button>
       ) : null}
     </div>
+  );
+}
+
+export function PersonRowDismiss({
+  name,
+  disabled,
+  onExclude,
+}: {
+  name: string;
+  disabled?: boolean;
+  onExclude: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-label={`Send ${name} to Trash`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onExclude();
+      }}
+      className="absolute top-0.5 end-0.5 z-10 flex size-7 items-center justify-center rounded-full text-ink-muted hover:bg-danger/10 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide disabled:opacity-50"
+    >
+      <X className="size-3.5" strokeWidth={2.25} aria-hidden />
+    </button>
   );
 }

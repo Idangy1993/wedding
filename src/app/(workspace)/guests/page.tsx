@@ -1,4 +1,4 @@
-import { GuestSide, PipelineStatus } from "@prisma/client";
+import { GuestSide, MessageChannel, PipelineStatus, Prisma } from "@prisma/client";
 import { GuestWorkspace } from "@/app/(workspace)/guests/guest-workspace";
 import type { OwnerCounts, PersonRow } from "@/app/(workspace)/guests/types";
 import { PageHeader } from "@/components/page-header";
@@ -10,9 +10,59 @@ import {
   sideFromListTags,
 } from "@/lib/contacts/import-label";
 import { prisma } from "@/lib/db";
+import {
+  countRsvpStatuses,
+  DEFAULT_WHATSAPP_RSVP,
+  EMPTY_PERSON_RSVP,
+  inviteSeatTotals,
+  parseRsvpFilter,
+  personRsvpFromGuest,
+  rsvpInviteSummary,
+  rsvpStatusMatches,
+} from "@/lib/people/rsvp";
 import { parseSideFilter, peopleFilterLabel } from "@/lib/people/sides";
 import { togetherCount } from "@/lib/people/assign";
 import { getCurrentWedding } from "@/lib/wedding";
+
+const guestPersonSelect = {
+  id: true,
+  contactId: true,
+  displayName: true,
+  phoneE164: true,
+  email: true,
+  notes: true,
+  pipelineStatus: true,
+  side: true,
+  allocatedSeats: true,
+  plusOnesAllowed: true,
+  rsvpToken: true,
+  rsvpStatus: true,
+  rsvpResponses: {
+    orderBy: { respondedAt: "desc" as const },
+    take: 1,
+    select: {
+      headcount: true,
+      message: true,
+      meals: {
+        select: {
+          quantity: true,
+          guestLabel: true,
+          mealOption: { select: { name: true } },
+        },
+      },
+    },
+  },
+  contact: {
+    select: {
+      phonesE164: true,
+      phonesOriginal: true,
+      emails: true,
+      organization: true,
+      heuristicTags: true,
+      importId: true,
+    },
+  },
+} satisfies Prisma.GuestSelect;
 
 function matchesQuery(person: PersonRow, query: string): boolean {
   if (!query) {
@@ -44,10 +94,12 @@ export default async function GuestsPage({
     added?: string;
     from?: string;
     import?: string;
+    rsvp?: string;
   }>;
 }) {
   const params = await searchParams;
   const sideFilter = parseSideFilter(params.side, params.status);
+  const rsvpFilter = parseRsvpFilter(params.rsvp);
   const listOwner = parseListOwner(params.list);
   const query = params.q?.trim() ?? "";
   const selectedId = params.person ?? null;
@@ -67,8 +119,8 @@ export default async function GuestsPage({
     );
   }
 
-  const [inbox, invited, maybe, trashContacts, trashGuests] = await Promise.all(
-    [
+  const [inbox, invited, maybe, trashContacts, trashGuests, whatsappTemplate] =
+    await Promise.all([
       prisma.contact.findMany({
         where: {
           weddingId: wedding.id,
@@ -94,28 +146,7 @@ export default async function GuestsPage({
           pipelineStatus: PipelineStatus.INVITE,
         },
         orderBy: { displayName: "asc" },
-        select: {
-          id: true,
-          contactId: true,
-          displayName: true,
-          phoneE164: true,
-          email: true,
-          notes: true,
-          pipelineStatus: true,
-          side: true,
-          allocatedSeats: true,
-          plusOnesAllowed: true,
-          contact: {
-            select: {
-              phonesE164: true,
-              phonesOriginal: true,
-              emails: true,
-              organization: true,
-              heuristicTags: true,
-              importId: true,
-            },
-          },
-        },
+        select: guestPersonSelect,
       }),
       prisma.guest.findMany({
         where: {
@@ -123,28 +154,7 @@ export default async function GuestsPage({
           pipelineStatus: PipelineStatus.MAYBE,
         },
         orderBy: { displayName: "asc" },
-        select: {
-          id: true,
-          contactId: true,
-          displayName: true,
-          phoneE164: true,
-          email: true,
-          notes: true,
-          pipelineStatus: true,
-          side: true,
-          allocatedSeats: true,
-          plusOnesAllowed: true,
-          contact: {
-            select: {
-              phonesE164: true,
-              phonesOriginal: true,
-              emails: true,
-              organization: true,
-              heuristicTags: true,
-              importId: true,
-            },
-          },
-        },
+        select: guestPersonSelect,
       }),
       prisma.contact.findMany({
         where: {
@@ -172,28 +182,15 @@ export default async function GuestsPage({
           contactId: null,
         },
         orderBy: { displayName: "asc" },
-        select: {
-          id: true,
-          contactId: true,
-          displayName: true,
-          phoneE164: true,
-          email: true,
-          notes: true,
-          pipelineStatus: true,
-          side: true,
-          allocatedSeats: true,
-          plusOnesAllowed: true,
-          contact: {
-            select: {
-              phonesE164: true,
-              phonesOriginal: true,
-              emails: true,
-              organization: true,
-              heuristicTags: true,
-              importId: true,
-            },
-          },
+        select: guestPersonSelect,
+      }),
+      prisma.messageTemplate.findFirst({
+        where: {
+          weddingId: wedding.id,
+          channel: MessageChannel.WHATSAPP,
         },
+        orderBy: { isDefault: "desc" },
+        select: { body: true },
       }),
     ],
   );
@@ -219,6 +216,8 @@ export default async function GuestsPage({
     importId: contact.importId,
     allocatedSeats: null,
     plusOnesAllowed: null,
+    rsvpToken: null,
+    ...EMPTY_PERSON_RSVP,
   }));
 
   function toGuestRow(
@@ -257,6 +256,8 @@ export default async function GuestsPage({
       importId: guest.contact?.importId ?? null,
       allocatedSeats: guest.allocatedSeats,
       plusOnesAllowed: guest.plusOnesAllowed,
+      rsvpToken: guest.rsvpToken,
+      ...personRsvpFromGuest(guest),
     };
   }
 
@@ -285,6 +286,8 @@ export default async function GuestsPage({
       importId: contact.importId,
       allocatedSeats: null,
       plusOnesAllowed: null,
+      rsvpToken: null,
+      ...EMPTY_PERSON_RSVP,
     })),
     ...trashGuests.map(toGuestRow),
   ];
@@ -295,6 +298,7 @@ export default async function GuestsPage({
   const headcount = liveGuests
     .filter((row) => row.side !== GuestSide.VENDOR)
     .reduce((sum, row) => sum + (row.allocatedSeats ?? 0), 0);
+  const inviteSeats = inviteSeatTotals(inviteRows);
 
   let people: PersonRow[] = [];
   if (sideFilter === "unassigned") {
@@ -332,6 +336,12 @@ export default async function GuestsPage({
   people = people.filter((person) =>
     listOwnerMatches(ownerTags(person), listOwner),
   );
+  const rsvpCounts = countRsvpStatuses(people);
+  if (sideFilter === "invite" && rsvpFilter !== "all") {
+    people = people.filter((person) =>
+      rsvpStatusMatches(person.rsvpStatus, rsvpFilter),
+    );
+  }
 
   const title =
     sideFilter === "partner_a"
@@ -347,10 +357,20 @@ export default async function GuestsPage({
       <PageHeader
         title={title}
         meta={`${wedding.partnerAName} & ${wedding.partnerBName}`}
-      />
+      >
+        {sideFilter === "invite"
+          ? rsvpInviteSummary({
+              attending: inviteSeats.attending,
+              invited: inviteSeats.invited,
+              hall: wedding.venueCapacity,
+            })
+          : null}
+      </PageHeader>
       <GuestWorkspace
         people={people}
         sideFilter={sideFilter}
+        rsvpFilter={rsvpFilter}
+        rsvpCounts={rsvpCounts}
         listOwner={listOwner}
         query={query}
         selectedId={selectedId}
@@ -358,6 +378,7 @@ export default async function GuestsPage({
         partnerBName={wedding.partnerBName}
         addedCount={fromImport ? added : 0}
         fromImport={fromImport}
+        whatsappTemplate={whatsappTemplate?.body ?? DEFAULT_WHATSAPP_RSVP}
         ownerCounts={ownerCounts}
         counts={{
           unassigned: unassigned.length,
@@ -368,6 +389,9 @@ export default async function GuestsPage({
           partnerB: counts.partnerB,
           together: counts.together,
           headcount,
+          attendingHeadcount: inviteSeats.attending,
+          invitedSeats: inviteSeats.invited,
+          venueCapacity: wedding.venueCapacity,
         }}
       />
     </main>

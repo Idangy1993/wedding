@@ -185,7 +185,7 @@ function ImportListRow({ list }: { list: ImportedList }) {
       </div>
       {confirming && !editing ? (
         <p className="text-sm text-ink-muted">
-          Remove “{label}”? People stay on the wedding.
+          Remove “{label}” and the people on it? This cannot be undone.
         </p>
       ) : null}
       {message ? (

@@ -26,6 +26,7 @@ export async function GET(request: Request) {
     list: url.searchParams.get("list") ?? undefined,
     importId: url.searchParams.get("import") ?? undefined,
     query: url.searchParams.get("q") ?? undefined,
+    rsvp: url.searchParams.get("rsvp") ?? undefined,
   });
 
   return new NextResponse(toRsvpCsv(rows), {
