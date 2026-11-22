@@ -440,6 +440,74 @@ export async function addGuestToHousehold(
   return created;
 }
 
+export async function setHouseholdAllocatedSeats(
+  db: PrismaClient,
+  input: {
+    weddingId: string;
+    householdId: string;
+    allocatedSeats: number;
+  },
+) {
+  if (!Number.isInteger(input.allocatedSeats) || input.allocatedSeats < 1) {
+    throw new Error("Seats must be at least 1.");
+  }
+  const household = await db.household.findFirst({
+    where: { id: input.householdId, weddingId: input.weddingId },
+    select: { id: true, primaryGuestId: true },
+  });
+  if (!household) {
+    throw new Error("That group is gone.");
+  }
+  const members = await db.guest.findMany({
+    where: { householdId: household.id },
+    select: { id: true, allocatedSeats: true },
+  });
+  const memberSum = members.reduce(
+    (sum, member) => sum + member.allocatedSeats,
+    0,
+  );
+  if (input.allocatedSeats < memberSum) {
+    throw new Error(
+      "A group cannot have fewer seats than the people in it.",
+    );
+  }
+  await syncHousehold(
+    db,
+    household.id,
+    input.allocatedSeats - memberSum,
+    members.map((member) => member.id),
+    household.primaryGuestId,
+  );
+  return db.household.findUniqueOrThrow({ where: { id: household.id } });
+}
+
+export async function setGuestSeats(
+  db: PrismaClient,
+  input: { weddingId: string; guestId: string; allocatedSeats: number },
+) {
+  if (!Number.isInteger(input.allocatedSeats) || input.allocatedSeats < 1) {
+    throw new Error("Seats must be at least 1.");
+  }
+  const guest = await db.guest.findFirst({
+    where: { id: input.guestId, weddingId: input.weddingId },
+    select: { id: true, householdId: true },
+  });
+  if (!guest) {
+    throw new Error("Guest not found.");
+  }
+  if (guest.householdId) {
+    return setHouseholdAllocatedSeats(db, {
+      weddingId: input.weddingId,
+      householdId: guest.householdId,
+      allocatedSeats: input.allocatedSeats,
+    });
+  }
+  return db.guest.update({
+    where: { id: guest.id },
+    data: { allocatedSeats: input.allocatedSeats },
+  });
+}
+
 export async function addSeatToHousehold(
   db: PrismaClient,
   input: { weddingId: string; householdId: string },

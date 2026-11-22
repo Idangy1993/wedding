@@ -24,6 +24,7 @@ import {
   addSeatToHousehold,
   groupGuests,
   joinGuestToGuest,
+  setGuestSeats,
   setHouseholdPrimary,
   ungroupGuests,
 } from "@/lib/people/household";
@@ -549,6 +550,24 @@ export async function addPersonToGroupAction(input: {
     });
     revalidatePeopleSurfaces();
     return { ok: true, createdGuestId: created.id };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function setPersonSeatsAction(input: {
+  guestId: string;
+  allocatedSeats: number;
+}): Promise<PeopleActionResult> {
+  try {
+    const wedding = await requireCurrentWedding();
+    await setGuestSeats(prisma, {
+      weddingId: wedding.id,
+      guestId: input.guestId,
+      allocatedSeats: input.allocatedSeats,
+    });
+    revalidatePeopleSurfaces();
+    return { ok: true };
   } catch (error) {
     return fail(error);
   }

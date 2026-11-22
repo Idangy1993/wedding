@@ -16,8 +16,10 @@ import {
 import {
   excludeContactAction,
   excludeGuestAction,
+  joinPeopleAction,
   setPersonPipelineAction,
   setPeopleListAction,
+  setPersonSeatsAction,
   togglePersonTagAction,
   triageContactAction,
   bulkTriageAction,
@@ -30,6 +32,7 @@ import {
   PersonInviteToggles,
   PersonListBadge,
   PersonRowDismiss,
+  PersonRowGroupControls,
   PersonTagCapsules,
 } from "@/app/(workspace)/guests/person-row-labels";
 import type {
@@ -286,7 +289,8 @@ function rsvpChipClass(status: RsvpStatus): string {
   }
 }
 
-const ROW_HEIGHT = 128;
+const REVIEW_ROW_HEIGHT = 128;
+const GUEST_ROW_HEIGHT = 176;
 const OVERSCAN = 10;
 const VIRTUALIZE_AFTER = 50;
 const SSR_VIEWPORT_HEIGHT = 800;
@@ -301,8 +305,8 @@ function readScrollY(): number {
   return window.scrollY || document.documentElement.scrollTop || 0;
 }
 
-function visibleRowCount(viewportHeight: number): number {
-  return Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+function visibleRowCount(viewportHeight: number, rowHeight: number): number {
+  return Math.ceil(viewportHeight / rowHeight) + OVERSCAN * 2;
 }
 
 function sliceFromScroll(
@@ -310,28 +314,36 @@ function sliceFromScroll(
   scrollY: number,
   listTop: number,
   viewportHeight: number,
+  rowHeight: number,
 ): { start: number; end: number } {
   const scrolled = Math.max(0, scrollY - listTop);
-  const start = Math.max(0, Math.floor(scrolled / ROW_HEIGHT) - OVERSCAN);
+  const start = Math.max(0, Math.floor(scrolled / rowHeight) - OVERSCAN);
   return {
     start,
-    end: Math.min(count, start + visibleRowCount(viewportHeight)),
+    end: Math.min(
+      count,
+      start + visibleRowCount(viewportHeight, rowHeight),
+    ),
   };
 }
 
-function useWindowVirtualSlice(count: number, listKey: string) {
+function useWindowVirtualSlice(
+  count: number,
+  listKey: string,
+  rowHeight: number,
+) {
   const originRef = useRef<HTMLLIElement>(null);
   const listKeyRef = useRef(listKey);
   const enabled = count > VIRTUALIZE_AFTER;
   const [slice, setSlice] = useState(() =>
-    sliceFromScroll(count, 0, 0, SSR_VIEWPORT_HEIGHT),
+    sliceFromScroll(count, 0, 0, SSR_VIEWPORT_HEIGHT, rowHeight),
   );
 
   if (listKeyRef.current !== listKey) {
     listKeyRef.current = listKey;
     peopleScrollY = 0;
     peopleListTop = 0;
-    setSlice(sliceFromScroll(count, 0, 0, SSR_VIEWPORT_HEIGHT));
+    setSlice(sliceFromScroll(count, 0, 0, SSR_VIEWPORT_HEIGHT, rowHeight));
   }
 
   useLayoutEffect(() => {
@@ -343,7 +355,13 @@ function useWindowVirtualSlice(count: number, listKey: string) {
       peopleListTop = origin.getBoundingClientRect().top + readScrollY();
     }
     const y = peopleScrollY || readScrollY();
-    const next = sliceFromScroll(count, y, peopleListTop, window.innerHeight);
+    const next = sliceFromScroll(
+      count,
+      y,
+      peopleListTop,
+      window.innerHeight,
+      rowHeight,
+    );
     setSlice((prev) =>
       prev.start === next.start && prev.end === next.end ? prev : next,
     );
@@ -351,7 +369,7 @@ function useWindowVirtualSlice(count: number, listKey: string) {
       window.scrollTo(0, peopleScrollY);
       requestAnimationFrame(() => window.scrollTo(0, peopleScrollY));
     }
-  }, [count, enabled, listKey]);
+  }, [count, enabled, listKey, rowHeight]);
 
   useEffect(() => {
     if (!enabled) {
@@ -370,6 +388,7 @@ function useWindowVirtualSlice(count: number, listKey: string) {
         y,
         peopleListTop,
         window.innerHeight,
+        rowHeight,
       );
       setSlice((prev) =>
         prev.start === next.start && prev.end === next.end ? prev : next,
@@ -383,15 +402,15 @@ function useWindowVirtualSlice(count: number, listKey: string) {
       window.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
     };
-  }, [count, enabled, listKey]);
+  }, [count, enabled, listKey, rowHeight]);
 
   return {
     originRef,
     start: enabled ? slice.start : 0,
     end: enabled ? Math.min(slice.end, count) : count,
-    paddingTop: enabled ? slice.start * ROW_HEIGHT : 0,
+    paddingTop: enabled ? slice.start * rowHeight : 0,
     paddingBottom: enabled
-      ? Math.max(0, count - Math.min(slice.end, count)) * ROW_HEIGHT
+      ? Math.max(0, count - Math.min(slice.end, count)) * rowHeight
       : 0,
     virtualized: enabled,
   };
@@ -470,9 +489,12 @@ export function GuestWorkspace({
     });
     return clusterHouseholds(filtered);
   }, [hiddenIds, people, searchValue]);
+  const showRowGroup = sideFilter === "invite" || sideFilter === "maybe";
+  const rowHeight = showRowGroup ? GUEST_ROW_HEIGHT : REVIEW_ROW_HEIGHT;
   const virtual = useWindowVirtualSlice(
     rows.length,
     `${sideFilter}:${listOwner}:${rsvpFilter}:${query}`,
+    rowHeight,
   );
   const visibleRows = rows.slice(virtual.start, virtual.end);
   const selectedRow =
@@ -827,8 +849,8 @@ export function GuestWorkspace({
     }
     const originTop =
       virtual.originRef.current.getBoundingClientRect().top + window.scrollY;
-    const rowTop = originTop + index * ROW_HEIGHT;
-    const rowBottom = rowTop + ROW_HEIGHT;
+    const rowTop = originTop + index * rowHeight;
+    const rowBottom = rowTop + rowHeight;
     const viewTop = window.scrollY;
     const viewBottom = viewTop + window.innerHeight - 120;
     if (rowTop < viewTop + 72) {
@@ -836,7 +858,7 @@ export function GuestWorkspace({
     } else if (rowBottom > viewBottom) {
       window.scrollTo({ top: rowBottom - window.innerHeight + 120 });
     }
-  }, [cursorId, virtual.originRef, virtual.virtualized]);
+  }, [cursorId, rowHeight, rows, virtual.originRef, virtual.virtualized]);
 
   const ownerLabel =
     listOwner === "partner_a"
@@ -1041,6 +1063,53 @@ export function GuestWorkspace({
         snapshot.person,
         snapshot.to === "maybe" ? "MAYBE" : "INVITE",
       );
+    }
+  }
+
+  async function joinPerson(person: PersonRow, otherGuestId: string) {
+    if (!person.guestId) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await joinPeopleAction({
+        guestId: person.guestId,
+        otherGuestId,
+      });
+      if (!result.ok) {
+        setStatusMessage(result.message);
+        return;
+      }
+      const other = people.find((row) => row.guestId === otherGuestId);
+      setStatusMessage(
+        `Grouped ${person.displayName} with ${other?.displayName ?? "this person"}`,
+      );
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setSeats(person: PersonRow, allocatedSeats: number) {
+    if (!person.guestId) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await setPersonSeatsAction({
+        guestId: person.guestId,
+        allocatedSeats,
+      });
+      if (!result.ok) {
+        setStatusMessage(result.message);
+        return;
+      }
+      setStatusMessage(
+        `${person.displayName} · ${allocatedSeats} ${allocatedSeats === 1 ? "seat" : "seats"}`,
+      );
+      router.refresh();
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1429,6 +1498,17 @@ export function GuestWorkspace({
                 (sum, row) => sum + (row.allocatedSeats ?? 0),
                 0,
               );
+            const memberSeatSum = groupMembers.reduce(
+              (sum, row) => sum + (row.allocatedSeats ?? 0),
+              0,
+            );
+            const displayedSeats = person.householdId
+              ? groupSeats
+              : (person.allocatedSeats ?? 1);
+            const minSeats = person.householdId
+              ? Math.max(1, memberSeatSum)
+              : 1;
+            const showGroupControls = showRowGroup && Boolean(person.guestId);
             const mainPhone = primaryMember
               ? displayPhone(primaryMember)
               : "";
@@ -1440,7 +1520,7 @@ export function GuestWorkspace({
                   virtual.virtualized && "overflow-hidden",
                 )}
                 style={
-                  virtual.virtualized ? { height: ROW_HEIGHT } : undefined
+                  virtual.virtualized ? { height: rowHeight } : undefined
                 }
               >
               <SwipeRow
@@ -1501,7 +1581,9 @@ export function GuestWorkspace({
                         {groupFirst
                           ? [
                               person.householdName ?? "Group",
-                              seatsPhrase(groupSeats),
+                              showGroupControls
+                                ? ""
+                                : seatsPhrase(groupSeats),
                               mainPhone,
                             ]
                               .filter(Boolean)
@@ -1510,9 +1592,11 @@ export function GuestWorkspace({
                             ? displayPhone(person)
                             : [
                                 displayPhone(person),
-                                person.allocatedSeats
-                                  ? seatsPhrase(person.allocatedSeats)
-                                  : "",
+                                showGroupControls
+                                  ? ""
+                                  : person.allocatedSeats
+                                    ? seatsPhrase(person.allocatedSeats)
+                                    : "",
                               ]
                                 .filter(Boolean)
                                 .join(" · ")}
@@ -1544,8 +1628,40 @@ export function GuestWorkspace({
                         onToggleTag={(tag) => void onToggleTag(person, tag)}
                       />
                     </div>
+                    {showGroupControls ? (
+                      <div className="mt-1.5 md:hidden">
+                        <PersonRowGroupControls
+                          person={person}
+                          people={people}
+                          seats={displayedSeats}
+                          minSeats={minSeats}
+                          disabled={busy}
+                          onJoin={(otherGuestId) =>
+                            void joinPerson(person, otherGuestId)
+                          }
+                          onSeats={(allocatedSeats) =>
+                            void setSeats(person, allocatedSeats)
+                          }
+                        />
+                      </div>
+                    ) : null}
                   </div>
-                  <div className="hidden shrink-0 md:block">
+                  <div className="hidden shrink-0 md:flex md:items-center md:gap-1.5">
+                    {showGroupControls ? (
+                      <PersonRowGroupControls
+                        person={person}
+                        people={people}
+                        seats={displayedSeats}
+                        minSeats={minSeats}
+                        disabled={busy}
+                        onJoin={(otherGuestId) =>
+                          void joinPerson(person, otherGuestId)
+                        }
+                        onSeats={(allocatedSeats) =>
+                          void setSeats(person, allocatedSeats)
+                        }
+                      />
+                    ) : null}
                     <PersonInviteToggles
                       pipeline={pipeline}
                       disabled={busy}

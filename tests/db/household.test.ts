@@ -8,6 +8,7 @@ import {
   groupGuests,
   householdDisplayName,
   joinGuestToGuest,
+  setGuestSeats,
   setHouseholdPrimary,
   ungroupGuests,
 } from "@/lib/people/household";
@@ -352,4 +353,101 @@ test("set primary rejects a member with no phone", async () => {
     where: { id: household.id },
   });
   expect(updated.primaryGuestId).toBe(parent.id);
+});
+
+test("sets seats on an ungrouped guest", async () => {
+  const wedding = await seedWedding();
+  const dana = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Dana Levi",
+    givenName: "Dana",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+    phone: "0521112233",
+  });
+
+  await setGuestSeats(prisma, {
+    weddingId: wedding.id,
+    guestId: dana.id,
+    allocatedSeats: 3,
+  });
+
+  const updated = await prisma.guest.findUniqueOrThrow({
+    where: { id: dana.id },
+  });
+  expect(updated.allocatedSeats).toBe(3);
+});
+
+test("sets extra seats on a group without changing named people", async () => {
+  const wedding = await seedWedding();
+  const dana = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Dana Levi",
+    givenName: "Dana",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+    phone: "0521112233",
+  });
+  const amit = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Amit Levi",
+    givenName: "Amit",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+  });
+  const household = await groupGuests(prisma, {
+    weddingId: wedding.id,
+    guestIds: [dana.id, amit.id],
+  });
+
+  const updated = await setGuestSeats(prisma, {
+    weddingId: wedding.id,
+    guestId: dana.id,
+    allocatedSeats: 4,
+  });
+
+  expect(updated).toMatchObject({ id: household.id, allocatedSeats: 4 });
+  expect(
+    await prisma.guest.findUniqueOrThrow({
+      where: { id: dana.id },
+      select: { allocatedSeats: true },
+    }),
+  ).toEqual({ allocatedSeats: 1 });
+  expect(
+    await prisma.guest.findUniqueOrThrow({
+      where: { id: amit.id },
+      select: { allocatedSeats: true },
+    }),
+  ).toEqual({ allocatedSeats: 1 });
+});
+
+test("rejects group seats below the named people", async () => {
+  const wedding = await seedWedding();
+  const dana = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Dana Levi",
+    givenName: "Dana",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+    phone: "0521112233",
+  });
+  const amit = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Amit Levi",
+    givenName: "Amit",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+  });
+  await groupGuests(prisma, {
+    weddingId: wedding.id,
+    guestIds: [dana.id, amit.id],
+  });
+
+  await expect(
+    setGuestSeats(prisma, {
+      weddingId: wedding.id,
+      guestId: dana.id,
+      allocatedSeats: 1,
+    }),
+  ).rejects.toThrow("A group cannot have fewer seats than the people in it.");
 });

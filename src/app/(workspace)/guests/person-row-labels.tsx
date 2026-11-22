@@ -2,6 +2,8 @@
 
 import { GuestSide, PipelineStatus } from "@prisma/client";
 import { X } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import type { PersonRow } from "@/app/(workspace)/guests/types";
 import {
   LIST_TAG,
   QUICK_TAGS,
@@ -159,6 +161,119 @@ export function PersonInviteToggles({
           Trash
         </button>
       ) : null}
+    </div>
+  );
+}
+
+function groupOptionLabel(row: PersonRow): string {
+  return row.householdName
+    ? `${row.displayName} · ${row.householdName}`
+    : row.displayName;
+}
+
+export function PersonRowGroupControls({
+  person,
+  people,
+  seats,
+  minSeats,
+  disabled,
+  onJoin,
+  onSeats,
+}: {
+  person: PersonRow;
+  people: PersonRow[];
+  seats: number;
+  minSeats: number;
+  disabled?: boolean;
+  onJoin: (otherGuestId: string) => void;
+  onSeats: (allocatedSeats: number) => void;
+}) {
+  const seatsId = useId();
+  const groupId = useId();
+  const [seatsText, setSeatsText] = useState(String(seats));
+  const choices = people
+    .filter((row) => {
+      if (!row.guestId || row.id === person.id) {
+        return false;
+      }
+      if (person.householdId && row.householdId === person.householdId) {
+        return false;
+      }
+      return true;
+    })
+    .slice()
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+
+  useEffect(() => {
+    setSeatsText(String(seats));
+  }, [seats]);
+
+  function commitSeats() {
+    const next = Number.parseInt(seatsText, 10);
+    if (!Number.isInteger(next) || next < minSeats) {
+      setSeatsText(String(seats));
+      return;
+    }
+    if (next === seats) {
+      return;
+    }
+    onSeats(next);
+  }
+
+  return (
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-1.5"
+      draggable={false}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <label htmlFor={seatsId} className="sr-only">
+        {`Seats for ${person.displayName}`}
+      </label>
+      <input
+        id={seatsId}
+        type="number"
+        min={minSeats}
+        step={1}
+        inputMode="numeric"
+        disabled={disabled}
+        value={seatsText}
+        aria-label={`Seats for ${person.displayName}`}
+        className="h-11 w-14 min-h-11 rounded-md border border-input bg-surface px-1 text-center text-sm tabular-nums text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide disabled:cursor-not-allowed disabled:opacity-50"
+        onChange={(event) => setSeatsText(event.target.value)}
+        onBlur={() => commitSeats()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      <label htmlFor={groupId} className="sr-only">
+        {`Group ${person.displayName} with`}
+      </label>
+      <select
+        id={groupId}
+        disabled={disabled || choices.length === 0}
+        defaultValue=""
+        aria-label={`Group ${person.displayName} with`}
+        className="h-11 min-h-11 min-w-0 flex-1 rounded-md border border-input bg-surface px-2 text-sm text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide disabled:cursor-not-allowed disabled:opacity-50 md:w-44 md:flex-none"
+        onChange={(event) => {
+          const otherGuestId = event.target.value;
+          event.target.value = "";
+          if (otherGuestId) {
+            onJoin(otherGuestId);
+          }
+        }}
+      >
+        <option value="">
+          {choices.length === 0 ? "No one else" : "Group with"}
+        </option>
+        {choices.map((row) => (
+          <option key={row.id} value={row.guestId ?? row.id}>
+            {groupOptionLabel(row)}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }
