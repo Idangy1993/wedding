@@ -110,6 +110,34 @@ test("attending seats use latest headcount, invited seats use allocation", () =>
   expect(totals.invited).toBe(6);
 });
 
+test("household extras count once toward invited seats", () => {
+  const totals = inviteSeatTotals([
+    {
+      rsvpStatus: RsvpStatus.PENDING,
+      rsvpHeadcount: null,
+      allocatedSeats: 1,
+      side: GuestSide.PARTNER_A,
+      householdId: "hh-1",
+      householdSeats: 4,
+    },
+    {
+      rsvpStatus: RsvpStatus.PENDING,
+      rsvpHeadcount: null,
+      allocatedSeats: 1,
+      side: GuestSide.PARTNER_A,
+      householdId: "hh-1",
+      householdSeats: 4,
+    },
+    {
+      rsvpStatus: RsvpStatus.PENDING,
+      rsvpHeadcount: null,
+      allocatedSeats: 1,
+      side: GuestSide.PARTNER_B,
+    },
+  ]);
+  expect(totals.invited).toBe(5);
+});
+
 test("formats the Invite header", () => {
   expect(
     rsvpInviteSummary({ attending: 12, invited: 48, hall: 180 }),

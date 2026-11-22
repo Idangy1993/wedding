@@ -42,6 +42,7 @@ export type RsvpExportRow = {
 };
 
 type LoadedPerson = {
+  id: string | null;
   displayName: string;
   phonesE164: string[];
   phonesOriginal: string[];
@@ -54,6 +55,10 @@ type LoadedPerson = {
   pipelineStatus: PipelineStatus;
   heuristicTags: string[];
   importId: string | null;
+  householdId: string | null;
+  householdName: string | null;
+  householdSeats: number | null;
+  householdPrimaryGuestId: string | null;
 };
 
 function csvField(value: string): string {
@@ -190,6 +195,7 @@ export async function loadRsvpExport(
       where: { weddingId: input.weddingId },
       orderBy: { displayName: "asc" },
       select: {
+        id: true,
         displayName: true,
         phoneE164: true,
         email: true,
@@ -198,6 +204,14 @@ export async function loadRsvpExport(
         rsvpToken: true,
         rsvpStatus: true,
         pipelineStatus: true,
+        householdId: true,
+        household: {
+          select: {
+            name: true,
+            allocatedSeats: true,
+            primaryGuestId: true,
+          },
+        },
         rsvpResponses: {
           orderBy: { respondedAt: "desc" as const },
           take: 1,
@@ -257,6 +271,7 @@ export async function loadRsvpExport(
 
   const people: LoadedPerson[] = [
     ...guests.map((guest) => ({
+      id: guest.id,
       displayName: guest.displayName,
       phonesE164: guest.contact?.phonesE164?.length
         ? guest.contact.phonesE164
@@ -277,8 +292,13 @@ export async function loadRsvpExport(
       pipelineStatus: guest.pipelineStatus,
       heuristicTags: guest.contact?.heuristicTags ?? [],
       importId: guest.contact?.importId ?? null,
+      householdId: guest.householdId,
+      householdName: guest.household?.name ?? null,
+      householdSeats: guest.household?.allocatedSeats ?? null,
+      householdPrimaryGuestId: guest.household?.primaryGuestId ?? null,
     })),
     ...inbox.map((contact) => ({
+      id: null,
       displayName: contact.fullName,
       phonesE164: contact.phonesE164,
       phonesOriginal: contact.phonesOriginal,
@@ -291,8 +311,13 @@ export async function loadRsvpExport(
       pipelineStatus: contact.pipelineStatus,
       heuristicTags: contact.heuristicTags,
       importId: contact.importId,
+      householdId: null,
+      householdName: null,
+      householdSeats: null,
+      householdPrimaryGuestId: null,
     })),
     ...trashContacts.map((contact) => ({
+      id: null,
       displayName: contact.fullName,
       phonesE164: contact.phonesE164,
       phonesOriginal: contact.phonesOriginal,
@@ -305,6 +330,10 @@ export async function loadRsvpExport(
       pipelineStatus: contact.pipelineStatus,
       heuristicTags: contact.heuristicTags,
       importId: contact.importId,
+      householdId: null,
+      householdName: null,
+      householdSeats: null,
+      householdPrimaryGuestId: null,
     })),
   ];
 
@@ -350,16 +379,78 @@ export async function loadRsvpExport(
     }
   }
 
-  const rows: RsvpExportRow[] = scoped.map((person) => ({
-    name: person.displayName,
-    phone: person.phonesE164[0] ?? person.phonesOriginal[0] ?? "",
-    email: person.emails[0] ?? "",
-    seats: person.allocatedSeats != null ? String(person.allocatedSeats) : "",
-    headcount: exportAttendingHeadcount(person),
-    side: sideName(person.side),
-    rsvp_link: rsvpLink(input.origin, person.rsvpToken),
-    rsvp_status: rsvpStatusLabel(person.rsvpStatus),
-  }));
+  function personPhone(person: LoadedPerson): string {
+    return person.phonesE164[0] ?? person.phonesOriginal[0] ?? "";
+  }
+
+  function householdHeadcount(members: LoadedPerson[]): string {
+    let total = 0;
+    let any = false;
+    for (const member of members) {
+      const value = exportAttendingHeadcount(member);
+      if (!value) {
+        continue;
+      }
+      const parsed = Number.parseInt(value, 10);
+      if (!Number.isFinite(parsed)) {
+        continue;
+      }
+      any = true;
+      total += parsed;
+    }
+    return any ? String(total) : "";
+  }
+
+  function toPersonRow(person: LoadedPerson): RsvpExportRow {
+    return {
+      name: person.displayName,
+      phone: personPhone(person),
+      email: person.emails[0] ?? "",
+      seats: person.allocatedSeats != null ? String(person.allocatedSeats) : "",
+      headcount: exportAttendingHeadcount(person),
+      side: sideName(person.side),
+      rsvp_link: rsvpLink(input.origin, person.rsvpToken),
+      rsvp_status: rsvpStatusLabel(person.rsvpStatus),
+    };
+  }
+
+  const emittedHouseholds = new Set<string>();
+  const rows: RsvpExportRow[] = [];
+  for (const person of scoped) {
+    const householdId = person.householdId;
+    if (!householdId) {
+      rows.push(toPersonRow(person));
+      continue;
+    }
+    if (emittedHouseholds.has(householdId)) {
+      continue;
+    }
+    emittedHouseholds.add(householdId);
+    const members = people.filter((row) => row.householdId === householdId);
+    const primary =
+      members.find(
+        (row) =>
+          row.id === person.householdPrimaryGuestId && Boolean(personPhone(row)),
+      ) ??
+      members.find((row) => Boolean(personPhone(row))) ??
+      members[0] ??
+      person;
+    rows.push({
+      name: person.householdName?.trim() || primary.displayName,
+      phone: personPhone(primary),
+      email: primary.emails[0] ?? "",
+      seats:
+        person.householdSeats != null
+          ? String(person.householdSeats)
+          : String(
+              members.reduce((sum, row) => sum + (row.allocatedSeats ?? 0), 0),
+            ),
+      headcount: householdHeadcount(members),
+      side: sideName(primary.side),
+      rsvp_link: rsvpLink(input.origin, primary.rsvpToken),
+      rsvp_status: rsvpStatusLabel(primary.rsvpStatus),
+    });
+  }
 
   const label = importRecord
     ? importRecord.nickname.trim() || importRecord.filename

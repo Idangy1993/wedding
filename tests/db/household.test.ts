@@ -1,0 +1,252 @@
+import { GuestSide, PipelineStatus } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { expect, test } from "vitest";
+import { createGuestFromName } from "@/lib/people/assign";
+import {
+  addGuestToHousehold,
+  addSeatToHousehold,
+  groupGuests,
+  householdDisplayName,
+  setHouseholdPrimary,
+  ungroupGuests,
+} from "@/lib/people/household";
+import { prisma } from "../setup";
+
+async function seedWedding() {
+  return prisma.wedding.create({
+    data: {
+      ownerId: randomUUID(),
+      title: "Household Test",
+      partnerAName: "Maya",
+      partnerBName: "Noam",
+      eventAt: new Date("2026-10-15T18:00:00Z"),
+    },
+  });
+}
+
+test("names a group from a shared family name", () => {
+  expect(
+    householdDisplayName([
+      { familyName: "Levi", givenName: "Dana", displayName: "Dana Levi" },
+      { familyName: "Levi", givenName: "Amit", displayName: "Amit Levi" },
+      { familyName: "Levi", givenName: "Noa", displayName: "Noa Levi" },
+    ]),
+  ).toBe("Levi");
+});
+
+test("names a group from given names when surnames differ", () => {
+  expect(
+    householdDisplayName([
+      { familyName: "Levi", givenName: "Dana", displayName: "Dana Levi" },
+      { familyName: "Cohen", givenName: "Amit", displayName: "Amit Cohen" },
+    ]),
+  ).toBe("Dana and Amit");
+});
+
+test("groups three guests, sums seats, and picks the first phone as main", async () => {
+  const wedding = await seedWedding();
+  const dana = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Dana Levi",
+    givenName: "Dana",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+    phone: "052-111-2233",
+  });
+  const amit = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Amit Levi",
+    givenName: "Amit",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+    phone: "052-111-2234",
+  });
+  const kid = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Noa Levi",
+    givenName: "Noa",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+  });
+
+  const household = await groupGuests(prisma, {
+    weddingId: wedding.id,
+    guestIds: [dana.id, amit.id, kid.id],
+  });
+
+  expect(household.name).toBe("Levi");
+  expect(household.allocatedSeats).toBe(3);
+  expect(household.primaryGuestId).toBe(dana.id);
+
+  const members = await prisma.guest.findMany({
+    where: { householdId: household.id },
+  });
+  expect(members).toHaveLength(3);
+  expect(members.every((guest) => guest.pipelineStatus === PipelineStatus.INVITE)).toBe(
+    true,
+  );
+});
+
+test("merges into an existing household and keeps extra seats", async () => {
+  const wedding = await seedWedding();
+  const dana = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Dana Levi",
+    givenName: "Dana",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+    phone: "0521112233",
+  });
+  const amit = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Amit Levi",
+    givenName: "Amit",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+  });
+  const household = await groupGuests(prisma, {
+    weddingId: wedding.id,
+    guestIds: [dana.id, amit.id],
+  });
+  await addSeatToHousehold(prisma, {
+    weddingId: wedding.id,
+    householdId: household.id,
+  });
+  const cousin = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Tamar Levi",
+    givenName: "Tamar",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+  });
+
+  const merged = await groupGuests(prisma, {
+    weddingId: wedding.id,
+    guestIds: [dana.id, amit.id, cousin.id],
+  });
+
+  expect(merged.id).toBe(household.id);
+  expect(merged.allocatedSeats).toBe(4);
+  expect(merged.primaryGuestId).toBe(dana.id);
+  expect(await prisma.household.count({ where: { weddingId: wedding.id } })).toBe(
+    1,
+  );
+});
+
+test("ungroup clears membership and deletes an empty household", async () => {
+  const wedding = await seedWedding();
+  const dana = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Dana Levi",
+    givenName: "Dana",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+    phone: "0521112233",
+  });
+  const amit = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Amit Levi",
+    givenName: "Amit",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+  });
+  const household = await groupGuests(prisma, {
+    weddingId: wedding.id,
+    guestIds: [dana.id, amit.id],
+  });
+
+  await ungroupGuests(prisma, {
+    weddingId: wedding.id,
+    guestIds: [dana.id, amit.id],
+  });
+
+  expect(
+    await prisma.guest.count({ where: { householdId: household.id } }),
+  ).toBe(0);
+  expect(
+    await prisma.household.findUnique({ where: { id: household.id } }),
+  ).toBeNull();
+});
+
+test("adds a named guest without a phone and an unnamed extra seat", async () => {
+  const wedding = await seedWedding();
+  const parent = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Dana Levi",
+    givenName: "Dana",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+    phone: "0521112233",
+  });
+  const kid = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Noa Levi",
+    givenName: "Noa",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+  });
+  const household = await groupGuests(prisma, {
+    weddingId: wedding.id,
+    guestIds: [parent.id, kid.id],
+  });
+
+  const added = await addGuestToHousehold(prisma, {
+    weddingId: wedding.id,
+    householdId: household.id,
+    displayName: "Ido",
+  });
+  expect(added.phoneE164).toBeNull();
+  expect(added.householdId).toBe(household.id);
+  expect(added.familyName).toBe("Levi");
+  expect(added.pipelineStatus).toBe(PipelineStatus.INVITE);
+
+  const withSeat = await addSeatToHousehold(prisma, {
+    weddingId: wedding.id,
+    householdId: household.id,
+  });
+  expect(withSeat.allocatedSeats).toBe(4);
+  expect(
+    await prisma.guest.count({ where: { householdId: household.id } }),
+  ).toBe(3);
+});
+
+test("set primary rejects a member with no phone", async () => {
+  const wedding = await seedWedding();
+  const parent = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Dana Levi",
+    givenName: "Dana",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+    phone: "0521112233",
+  });
+  const kid = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Noa Levi",
+    givenName: "Noa",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+  });
+  const household = await groupGuests(prisma, {
+    weddingId: wedding.id,
+    guestIds: [parent.id, kid.id],
+  });
+
+  await expect(
+    setHouseholdPrimary(prisma, {
+      weddingId: wedding.id,
+      householdId: household.id,
+      guestId: kid.id,
+    }),
+  ).rejects.toThrow("Pick someone with a phone as the main number.");
+
+  await setHouseholdPrimary(prisma, {
+    weddingId: wedding.id,
+    householdId: household.id,
+    guestId: parent.id,
+  });
+  const updated = await prisma.household.findUniqueOrThrow({
+    where: { id: household.id },
+  });
+  expect(updated.primaryGuestId).toBe(parent.id);
+});

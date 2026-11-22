@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { createGuestFromName } from "@/lib/people/assign";
 import { loadRsvpExport } from "@/lib/people/export-rsvp";
+import { addSeatToHousehold, groupGuests } from "@/lib/people/household";
 import { prisma } from "../setup";
 
 test("exports invite guests with an RSVP link", async () => {
@@ -104,4 +105,74 @@ test("export can keep only not-sent guests and uses attending headcount", async 
   expect(yes.rows[0]?.name).toBe("Coming Guest");
   expect(yes.rows[0]?.seats).toBe("2");
   expect(yes.rows[0]?.headcount).toBe("2");
+});
+
+test("exports a household as one row with the main number", async () => {
+  const wedding = await prisma.wedding.create({
+    data: {
+      ownerId: randomUUID(),
+      title: "Export Household Test",
+      partnerAName: "Maya",
+      partnerBName: "Noam",
+      eventAt: new Date("2026-10-15T18:00:00Z"),
+    },
+  });
+  const dana = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Dana Levi",
+    givenName: "Dana",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+    phone: "052-111-2233",
+  });
+  const amit = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Amit Levi",
+    givenName: "Amit",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+    phone: "052-111-2234",
+  });
+  const kid = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Noa Levi",
+    givenName: "Noa",
+    familyName: "Levi",
+    side: GuestSide.PARTNER_A,
+  });
+  const household = await groupGuests(prisma, {
+    weddingId: wedding.id,
+    guestIds: [dana.id, amit.id, kid.id],
+  });
+  await addSeatToHousehold(prisma, {
+    weddingId: wedding.id,
+    householdId: household.id,
+  });
+  const loner = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Aunt Shira",
+    givenName: "Shira",
+    familyName: null,
+    side: GuestSide.PARTNER_B,
+  });
+
+  const { rows } = await loadRsvpExport(prisma, {
+    weddingId: wedding.id,
+    origin: "http://localhost:3000",
+    partnerAName: "Maya",
+    partnerBName: "Noam",
+    side: "invite",
+  });
+
+  const group = rows.find((row) => row.name === "Levi");
+  const other = rows.find((row) => row.name === "Aunt Shira");
+  expect(rows).toHaveLength(2);
+  expect(group?.phone).toBe("+972521112233");
+  expect(group?.seats).toBe("4");
+  expect(group?.rsvp_link).toBe(
+    `http://localhost:3000/rsvp/${dana.rsvpToken}`,
+  );
+  expect(other?.phone).toBe("");
+  expect(other?.seats).toBe("1");
+  expect(other?.rsvp_link).toContain(loner.rsvpToken);
 });

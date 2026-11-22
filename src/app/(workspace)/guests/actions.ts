@@ -19,6 +19,13 @@ import {
   updateGuestAllocation,
   updatePersonDetails,
 } from "@/lib/people/assign";
+import {
+  addGuestToHousehold,
+  addSeatToHousehold,
+  groupGuests,
+  setHouseholdPrimary,
+  ungroupGuests,
+} from "@/lib/people/household";
 import { createManualContact } from "@/lib/people/create-contact";
 import {
   isAssignableSide,
@@ -460,6 +467,105 @@ export async function sendWhatsAppBulkAction(input: {
     const message =
       error instanceof Error ? error.message : "Could not send WhatsApp.";
     return { ok: false, message };
+  }
+}
+
+async function guestIdsForPeople(
+  weddingId: string,
+  ids: string[],
+): Promise<string[]> {
+  if (ids.length === 0) {
+    return [];
+  }
+  const guests = await prisma.guest.findMany({
+    where: {
+      weddingId,
+      OR: [{ id: { in: ids } }, { contactId: { in: ids } }],
+    },
+    select: { id: true },
+  });
+  return guests.map((guest) => guest.id);
+}
+
+export async function groupPeopleAction(input: {
+  ids: string[];
+}): Promise<PeopleActionResult> {
+  try {
+    const wedding = await requireCurrentWedding();
+    const guestIds = await guestIdsForPeople(wedding.id, input.ids);
+    await groupGuests(prisma, { weddingId: wedding.id, guestIds });
+    revalidatePeopleSurfaces();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function ungroupPeopleAction(input: {
+  ids: string[];
+}): Promise<PeopleActionResult> {
+  try {
+    const wedding = await requireCurrentWedding();
+    const guestIds = await guestIdsForPeople(wedding.id, input.ids);
+    await ungroupGuests(prisma, { weddingId: wedding.id, guestIds });
+    revalidatePeopleSurfaces();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function addPersonToGroupAction(input: {
+  householdId: string;
+  displayName: string;
+  phone?: string;
+}): Promise<PeopleActionResult> {
+  try {
+    const wedding = await requireCurrentWedding();
+    const created = await addGuestToHousehold(prisma, {
+      weddingId: wedding.id,
+      householdId: input.householdId,
+      displayName: input.displayName,
+      phone: input.phone,
+    });
+    revalidatePeopleSurfaces();
+    return { ok: true, createdGuestId: created.id };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function addSeatToGroupAction(input: {
+  householdId: string;
+}): Promise<PeopleActionResult> {
+  try {
+    const wedding = await requireCurrentWedding();
+    await addSeatToHousehold(prisma, {
+      weddingId: wedding.id,
+      householdId: input.householdId,
+    });
+    revalidatePeopleSurfaces();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function setGroupPrimaryAction(input: {
+  householdId: string;
+  guestId: string;
+}): Promise<PeopleActionResult> {
+  try {
+    const wedding = await requireCurrentWedding();
+    await setHouseholdPrimary(prisma, {
+      weddingId: wedding.id,
+      householdId: input.householdId,
+      guestId: input.guestId,
+    });
+    revalidatePeopleSurfaces();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
   }
 }
 

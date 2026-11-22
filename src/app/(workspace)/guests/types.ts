@@ -18,6 +18,10 @@ export type PersonRow = {
   importId: string | null;
   allocatedSeats: number | null;
   plusOnesAllowed: number | null;
+  householdId: string | null;
+  householdName: string | null;
+  householdSeats: number | null;
+  householdPrimaryGuestId: string | null;
   rsvpToken: string | null;
   rsvpStatus: RsvpStatus | null;
   rsvpHeadcount: number | null;

@@ -184,7 +184,7 @@ export async function seedWedding(db: PrismaClient): Promise<SeedResult> {
     data: {
       weddingId: SEED_WEDDING_ID,
       name: "Levi family",
-      allocatedSeats: 2,
+      allocatedSeats: 3,
     },
   });
   const shapiroHousehold = await db.household.create({
@@ -248,6 +248,11 @@ export async function seedWedding(db: PrismaClient): Promise<SeedResult> {
       rsvpToken: "seed-token-amit-levi",
       tags: { create: [{ tagId: family.id }] },
     },
+  });
+
+  await db.household.update({
+    where: { id: leviHousehold.id },
+    data: { primaryGuestId: dana.id },
   });
 
   await db.guest.createMany({

@@ -43,6 +43,14 @@ const guestPersonSelect = {
   side: true,
   allocatedSeats: true,
   plusOnesAllowed: true,
+  householdId: true,
+  household: {
+    select: {
+      name: true,
+      allocatedSeats: true,
+      primaryGuestId: true,
+    },
+  },
   rsvpToken: true,
   rsvpStatus: true,
   rsvpResponses: {
@@ -228,6 +236,10 @@ export default async function GuestsPage({
     importId: contact.importId,
     allocatedSeats: null,
     plusOnesAllowed: null,
+    householdId: null,
+    householdName: null,
+    householdSeats: null,
+    householdPrimaryGuestId: null,
     rsvpToken: null,
     ...EMPTY_PERSON_RSVP,
   }));
@@ -268,6 +280,10 @@ export default async function GuestsPage({
       importId: guest.contact?.importId ?? null,
       allocatedSeats: guest.allocatedSeats,
       plusOnesAllowed: guest.plusOnesAllowed,
+      householdId: guest.householdId,
+      householdName: guest.household?.name ?? null,
+      householdSeats: guest.household?.allocatedSeats ?? null,
+      householdPrimaryGuestId: guest.household?.primaryGuestId ?? null,
       rsvpToken: guest.rsvpToken,
       ...personRsvpFromGuest(guest),
     };
@@ -298,6 +314,10 @@ export default async function GuestsPage({
       importId: contact.importId,
       allocatedSeats: null,
       plusOnesAllowed: null,
+      householdId: null,
+      householdName: null,
+      householdSeats: null,
+      householdPrimaryGuestId: null,
       rsvpToken: null,
       ...EMPTY_PERSON_RSVP,
     })),
@@ -307,9 +327,7 @@ export default async function GuestsPage({
   const counts = togetherCount(
     liveGuests.map((row) => ({ side: row.side ?? GuestSide.SHARED })),
   );
-  const headcount = liveGuests
-    .filter((row) => row.side !== GuestSide.VENDOR)
-    .reduce((sum, row) => sum + (row.allocatedSeats ?? 0), 0);
+  const headcount = sumAllocatedSeats(liveGuests);
   const inviteSeats = inviteSeatTotals(inviteRows);
 
   let people: PersonRow[] = [];

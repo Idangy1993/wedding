@@ -163,28 +163,55 @@ export function inviteSeatTotals(
     rsvpHeadcount: number | null;
     allocatedSeats: number | null;
     side: GuestSide | null;
+    householdId?: string | null;
+    householdSeats?: number | null;
   }>,
 ): { attending: number; invited: number } {
   let attending = 0;
   let invited = 0;
+  const countedHouseholds = new Set<string>();
   for (const row of rows) {
     if (row.side === GuestSide.VENDOR) {
       continue;
     }
-    invited += row.allocatedSeats ?? 0;
     if (row.rsvpStatus === RsvpStatus.ATTENDING) {
       attending += row.rsvpHeadcount ?? row.allocatedSeats ?? 0;
     }
+    const householdId = row.householdId;
+    if (householdId) {
+      if (countedHouseholds.has(householdId)) {
+        continue;
+      }
+      countedHouseholds.add(householdId);
+      invited += row.householdSeats ?? row.allocatedSeats ?? 0;
+      continue;
+    }
+    invited += row.allocatedSeats ?? 0;
   }
   return { attending, invited };
 }
 
 export function sumAllocatedSeats(
-  rows: Array<{ allocatedSeats: number | null; side?: GuestSide | null }>,
+  rows: Array<{
+    allocatedSeats: number | null;
+    side?: GuestSide | null;
+    householdId?: string | null;
+    householdSeats?: number | null;
+  }>,
 ): number {
   let total = 0;
+  const countedHouseholds = new Set<string>();
   for (const row of rows) {
     if (row.side === GuestSide.VENDOR) {
+      continue;
+    }
+    const householdId = row.householdId;
+    if (householdId) {
+      if (countedHouseholds.has(householdId)) {
+        continue;
+      }
+      countedHouseholds.add(householdId);
+      total += row.householdSeats ?? row.allocatedSeats ?? 0;
       continue;
     }
     total += row.allocatedSeats ?? 0;

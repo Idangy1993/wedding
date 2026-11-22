@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { applyPipelineDecision } from "@/lib/contacts/triage";
 import { assembleContact, personDisplayName } from "@/lib/contacts/assemble";
 import { contactFingerprint } from "@/lib/contacts/fingerprint";
-import { normalizePhones } from "@/lib/contacts/phone";
+import { normalizePhone, normalizePhones } from "@/lib/contacts/phone";
 import {
   addImportTag,
   addListTag,
@@ -46,6 +46,8 @@ export async function createGuestFromName(
     familyName?: string | null;
     side: AssignableSide;
     allocatedSeats?: number;
+    householdId?: string | null;
+    phone?: string;
   },
 ) {
   if (!isAssignableSide(input.side)) {
@@ -63,6 +65,14 @@ export async function createGuestFromName(
   if (!Number.isInteger(allocatedSeats) || allocatedSeats < 1) {
     throw new Error("Seats must be at least 1.");
   }
+  const phoneInput = input.phone?.trim() ?? "";
+  let phoneE164: string | null = null;
+  if (phoneInput) {
+    phoneE164 = normalizePhone(phoneInput);
+    if (!phoneE164) {
+      throw new Error("Could not read that phone.");
+    }
+  }
 
   return db.guest.create({
     data: {
@@ -75,6 +85,8 @@ export async function createGuestFromName(
       side: input.side,
       allocatedSeats,
       rsvpToken: randomUUID(),
+      householdId: input.householdId ?? null,
+      phoneE164,
     },
   });
 }

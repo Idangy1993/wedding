@@ -180,6 +180,8 @@ model Household {
   name           String
   allocatedSeats Int      @default(1) @map("allocated_seats")
   address        String?
+  primaryGuestId String?  @unique @map("primary_guest_id") @db.Uuid
+  primaryGuest   Guest?   @relation("HouseholdPrimaryGuest", fields: [primaryGuestId], references: [id], onDelete: SetNull)
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
@@ -197,6 +199,7 @@ model Guest {
   contact          Contact?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
   householdId      String?        @map("household_id") @db.Uuid
   household        Household?     @relation(fields: [householdId], references: [id], onDelete: SetNull)
+  primaryFor       Household?     @relation("HouseholdPrimaryGuest")
   tableId          String?        @map("table_id") @db.Uuid
   table            Table?         @relation(fields: [tableId], references: [id], onDelete: SetNull)
   displayName      String         @map("display_name")
