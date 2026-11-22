@@ -37,7 +37,7 @@ export function importSourceLabel(source: ImportSource): string {
     case ImportSource.OUTLOOK_CSV:
       return "Outlook";
     case ImportSource.MANUAL:
-      return "Name list";
+      return "Add a list";
   }
 }
 

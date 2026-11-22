@@ -15,7 +15,7 @@ const TAG_CHIP_SIZE =
   "inline-flex h-6 min-h-6 items-center rounded-full px-2 text-[11px] font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
 
 const STATUS_CHIP =
-  "inline-flex h-8 min-h-8 items-center rounded-full px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
+  "inline-flex h-11 min-h-11 items-center rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
 
 export function PersonListBadge({
   tags,
@@ -111,6 +111,8 @@ export function PersonInviteToggles({
     <div
       className="flex shrink-0 flex-nowrap items-center gap-1.5"
       aria-label="Invite status"
+      draggable={false}
+      onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >
       <button

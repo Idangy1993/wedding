@@ -76,9 +76,36 @@ test("reads a name-column CSV", () => {
   ]);
 });
 
-test("skips empty lines and phone-like names", () => {
-  const parsed = parseNameList("Dana Levi\n\n052-111-2233\nAmit");
-  expect(parsed.map((row) => row.displayName)).toEqual(["Dana Levi", "Amit"]);
+test("skips empty lines and a phone with no name in front of it", () => {
+  const parsed = parseNameList("052-111-2233\nAmit");
+  expect(parsed.map((row) => row.displayName)).toEqual(["Amit"]);
+});
+
+test("reads a phone on the same line as the name", () => {
+  const parsed = parseNameList("Dana Levi 054-303-4040");
+  expect(parsed[0]?.displayName).toBe("Dana Levi");
+  expect(parsed[0]?.phoneOriginal).toBe("054-303-4040");
+  expect(parsed[0]?.phoneE164).toBe("+972543034040");
+});
+
+test("attaches a following phone line to the previous name", () => {
+  const parsed = parseNameList("Dana Levi\n054-303-4040\nAmit");
+  expect(parsed[0]?.displayName).toBe("Dana Levi");
+  expect(parsed[0]?.phoneE164).toBe("+972543034040");
+  expect(parsed[1]?.displayName).toBe("Amit");
+  expect(parsed[1]?.phoneOriginal).toBeNull();
+});
+
+test("reads a comma-separated name and phone", () => {
+  const parsed = parseNameList("Dana Levi, 054-303-4040");
+  expect(parsed[0]?.displayName).toBe("Dana Levi");
+  expect(parsed[0]?.phoneE164).toBe("+972543034040");
+});
+
+test("reads a name and phone CSV", () => {
+  const parsed = parseNameList("Name,Phone\nDana Levi,054-303-4040");
+  expect(parsed[0]?.displayName).toBe("Dana Levi");
+  expect(parsed[0]?.phoneE164).toBe("+972543034040");
 });
 
 test("skips section titles that are not names", () => {

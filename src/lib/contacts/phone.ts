@@ -74,15 +74,15 @@ export function looksLikePhoneName(value: string): boolean {
   if (!trimmed) {
     return false;
   }
+  const letters = trimmed.replace(/[\d\s().+/\-[\]]/g, "");
+  if (letters.length > 0) {
+    return false;
+  }
   if (normalizePhone(trimmed)) {
     return true;
   }
   const digits = trimmed.replace(/\D/g, "");
-  if (digits.length < 7) {
-    return false;
-  }
-  const letters = trimmed.replace(/[\d\s().+/\-[\]]/g, "");
-  return letters.length === 0;
+  return digits.length >= 7;
 }
 
 export function normalizePhones(raw: string[]): {

@@ -1,6 +1,10 @@
 import { GuestSide, MessageChannel, PipelineStatus, Prisma } from "@prisma/client";
 import { GuestWorkspace } from "@/app/(workspace)/guests/guest-workspace";
-import type { OwnerCounts, PersonRow } from "@/app/(workspace)/guests/types";
+import type {
+  CountWithSeats,
+  OwnerCounts,
+  PersonRow,
+} from "@/app/(workspace)/guests/types";
 import { PageHeader } from "@/components/page-header";
 import { personDisplayName } from "@/lib/contacts/assemble";
 import {
@@ -19,10 +23,14 @@ import {
   personRsvpFromGuest,
   rsvpInviteSummary,
   rsvpStatusMatches,
+  sumAllocatedSeats,
 } from "@/lib/people/rsvp";
 import { parseSideFilter, peopleFilterLabel } from "@/lib/people/sides";
 import { togetherCount } from "@/lib/people/assign";
+import { isWhatsAppConfigured } from "@/lib/env";
 import { getCurrentWedding } from "@/lib/wedding";
+
+export const maxDuration = 60;
 
 const guestPersonSelect = {
   id: true,
@@ -80,6 +88,10 @@ function matchesQuery(person: PersonRow, query: string): boolean {
     .join(" ")
     .toLowerCase();
   return haystack.includes(query.toLowerCase());
+}
+
+function peopleAndSeats(rows: PersonRow[]): CountWithSeats {
+  return { people: rows.length, seats: sumAllocatedSeats(rows) };
 }
 
 export default async function GuestsPage({
@@ -320,21 +332,32 @@ export default async function GuestsPage({
 
   const ownerTags = (person: PersonRow) =>
     listTagsForPerson(person.heuristicTags, person.side);
+  const allMode = sideFilter === "unassigned" ? "leftover" : "union";
 
   const ownerCounts: OwnerCounts = {
-    all: people.length,
-    partnerA: people.filter((row) =>
-      listOwnerMatches(ownerTags(row), "partner_a"),
-    ).length,
-    partnerB: people.filter((row) =>
-      listOwnerMatches(ownerTags(row), "partner_b"),
-    ).length,
-    shared: people.filter((row) =>
-      listOwnerMatches(ownerTags(row), "shared"),
-    ).length,
+    all: peopleAndSeats(
+      people.filter((row) =>
+        listOwnerMatches(ownerTags(row), "all", row.side, allMode),
+      ),
+    ),
+    partnerA: peopleAndSeats(
+      people.filter((row) =>
+        listOwnerMatches(ownerTags(row), "partner_a", row.side),
+      ),
+    ),
+    partnerB: peopleAndSeats(
+      people.filter((row) =>
+        listOwnerMatches(ownerTags(row), "partner_b", row.side),
+      ),
+    ),
+    shared: peopleAndSeats(
+      people.filter((row) =>
+        listOwnerMatches(ownerTags(row), "shared", row.side),
+      ),
+    ),
   };
   people = people.filter((person) =>
-    listOwnerMatches(ownerTags(person), listOwner),
+    listOwnerMatches(ownerTags(person), listOwner, person.side, allMode),
   );
   const rsvpCounts = countRsvpStatuses(people);
   if (sideFilter === "invite" && rsvpFilter !== "all") {
@@ -379,6 +402,7 @@ export default async function GuestsPage({
         addedCount={fromImport ? added : 0}
         fromImport={fromImport}
         whatsappTemplate={whatsappTemplate?.body ?? DEFAULT_WHATSAPP_RSVP}
+        whatsappConfigured={isWhatsAppConfigured()}
         ownerCounts={ownerCounts}
         counts={{
           unassigned: unassigned.length,
@@ -391,6 +415,8 @@ export default async function GuestsPage({
           headcount,
           attendingHeadcount: inviteSeats.attending,
           invitedSeats: inviteSeats.invited,
+          maybeSeats: sumAllocatedSeats(maybeRows),
+          trashSeats: sumAllocatedSeats(trashRows),
           venueCapacity: wedding.venueCapacity,
         }}
       />

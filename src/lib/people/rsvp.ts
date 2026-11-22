@@ -179,12 +179,25 @@ export function inviteSeatTotals(
   return { attending, invited };
 }
 
+export function sumAllocatedSeats(
+  rows: Array<{ allocatedSeats: number | null; side?: GuestSide | null }>,
+): number {
+  let total = 0;
+  for (const row of rows) {
+    if (row.side === GuestSide.VENDOR) {
+      continue;
+    }
+    total += row.allocatedSeats ?? 0;
+  }
+  return total;
+}
+
 export function rsvpInviteSummary(input: {
   attending: number;
   invited: number;
   hall: number | null;
 }): string {
-  const base = `${input.attending} attending · ${input.invited} invited`;
+  const base = `${input.attending} attending · ${input.invited} seats`;
   if (input.hall == null) {
     return base;
   }

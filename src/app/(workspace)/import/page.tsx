@@ -25,9 +25,9 @@ export default async function ImportPage({
 
   return (
     <main id="main" className="px-4 py-6 md:px-10 md:py-10">
-      <PageHeader title={namesMode ? "Name list" : "Import"}>
+      <PageHeader title={namesMode ? "Add a list" : "Import"}>
         {namesMode
-          ? `Paste a list. Exact full names match on their own. Same first names and Notes headings need a check, then invite onto ${partnerAName}, ${partnerBName}, or Together.`
+          ? `Paste names and numbers. Exact phones and full names match on their own. Same first names need a check. Then send them to Invite or Maybe on ${partnerAName}, ${partnerBName}, or Together.`
           : "iPhone vCard, Google CSV, or Outlook. Name the list, pick whose it is, preview, then add people to Review."}
       </PageHeader>
       <nav className="mt-6 flex flex-wrap gap-2" aria-label="Import type">
@@ -53,7 +53,7 @@ export default async function ImportPage({
               : "bg-secondary text-ink-muted hover:text-ink",
           )}
         >
-          Name list
+          Add a list
         </Link>
       </nav>
       <div className="mt-10 max-w-3xl">

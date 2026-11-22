@@ -94,6 +94,20 @@ test("leaves unknown names unmatched", () => {
   expect(rows[0]?.suggested).toBeNull();
 });
 
+test("matches an existing person by phone even when the name differs", () => {
+  const names = parseNameList("Mom’s Dana 054-303-4040");
+  const rows = matchNameList(names, [
+    person({
+      displayName: "Dana Levi",
+      givenName: "Dana",
+      familyName: "Levi",
+      phonesE164: ["+972543034040"],
+    }),
+  ]);
+  expect(rows[0]?.confidence).toBe("exact");
+  expect(rows[0]?.suggested?.displayName).toBe("Dana Levi");
+});
+
 test("flags an exact hit that is already invited", () => {
   const names = parseNameList("Dana Levi");
   const rows = matchNameList(names, [

@@ -24,6 +24,12 @@ import {
   isAssignableSide,
   type AssignableSide,
 } from "@/lib/people/sides";
+import {
+  saveWhatsAppTemplate,
+  sendWhatsAppToGuest,
+  sendWhatsAppToGuests,
+  type BulkWhatsAppResult,
+} from "@/lib/dispatch/send";
 import { markRsvpSent } from "@/lib/people/rsvp";
 import { requireCurrentWedding } from "@/lib/wedding";
 
@@ -183,6 +189,7 @@ export async function updatePersonDetailsAction(input: {
   guestId: string | null;
   displayName: string;
   allocatedSeats?: number;
+  phone?: string;
 }): Promise<PeopleActionResult> {
   try {
     const wedding = await requireCurrentWedding();
@@ -192,6 +199,7 @@ export async function updatePersonDetailsAction(input: {
       guestId: input.guestId,
       displayName: input.displayName,
       allocatedSeats: input.allocatedSeats,
+      phone: input.phone,
     });
     revalidatePeopleSurfaces();
     return { ok: true };
@@ -319,6 +327,7 @@ export async function setPersonPipelineAction(
 export async function triageContactAction(
   contactId: string,
   next: "INVITE" | "MAYBE" | "EXCLUDE",
+  side?: AssignableSide,
 ): Promise<PeopleActionResult> {
   if (next !== "INVITE" && next !== "MAYBE" && next !== "EXCLUDE") {
     return { ok: false, message: "Pick Invite, Maybe, or Trash." };
@@ -333,10 +342,14 @@ export async function triageContactAction(
         createdGuestId: result.createdGuestId,
       };
     }
+    if (side && !isAssignableSide(side)) {
+      return { ok: false, message: "Pick who this person belongs with." };
+    }
     const result = await triageContact(prisma, {
       contactId,
       nextStatus:
         next === "MAYBE" ? PipelineStatus.MAYBE : PipelineStatus.INVITE,
+      side,
     });
     return {
       ok: true,
@@ -375,6 +388,80 @@ export async function bulkTriageAction(input: {
 export type MarkRsvpSentResult =
   | { ok: true; changed: boolean }
   | { ok: false; message: string };
+
+export type SendWhatsAppActionResult =
+  | { ok: true; changed: boolean; remaining?: number; sent?: number; failed?: number }
+  | { ok: false; message: string };
+
+export async function saveWhatsAppTemplateAction(
+  body: string,
+): Promise<PeopleActionResult> {
+  try {
+    const wedding = await requireCurrentWedding();
+    await saveWhatsAppTemplate(prisma, {
+      weddingId: wedding.id,
+      body,
+    });
+    revalidatePeopleSurfaces();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function sendWhatsAppAction(input: {
+  guestId: string;
+  sendAgain?: boolean;
+  templateBody?: string;
+}): Promise<SendWhatsAppActionResult> {
+  try {
+    const wedding = await requireCurrentWedding();
+    await sendWhatsAppToGuest(prisma, {
+      weddingId: wedding.id,
+      guestId: input.guestId,
+      sendAgain: input.sendAgain,
+      templateBody: input.templateBody,
+    });
+    revalidatePeopleSurfaces();
+    return { ok: true, changed: true };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Could not send WhatsApp.";
+    return { ok: false, message };
+  }
+}
+
+export async function sendWhatsAppBulkAction(input: {
+  guestIds: string[];
+  templateBody?: string;
+}): Promise<SendWhatsAppActionResult> {
+  try {
+    const wedding = await requireCurrentWedding();
+    const result: BulkWhatsAppResult = await sendWhatsAppToGuests(prisma, {
+      weddingId: wedding.id,
+      guestIds: input.guestIds,
+      templateBody: input.templateBody,
+    });
+    revalidatePeopleSurfaces();
+    if (result.sent.length === 0 && result.failed.length > 0) {
+      return {
+        ok: false,
+        message: result.failed[0]?.error ?? "Could not send WhatsApp.",
+      };
+    }
+    return {
+      ok: true,
+      changed: result.sent.length > 0,
+      sent: result.sent.length,
+      failed: result.failed.length,
+      remaining: result.remaining,
+    };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Could not send WhatsApp.";
+    return { ok: false, message };
+  }
+}
 
 export async function markRsvpSentAction(
   guestId: string,

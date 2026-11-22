@@ -35,6 +35,7 @@ test("treats digit-only labels as phone names", () => {
   expect(looksLikePhoneName("0501234567")).toBe(true);
   expect(looksLikePhoneName("Dana Levi")).toBe(false);
   expect(looksLikePhoneName("Studio 54")).toBe(false);
+  expect(looksLikePhoneName("Dana Levi 054-303-4040")).toBe(false);
 });
 
 test("dedupes e164 while keeping original forms", () => {

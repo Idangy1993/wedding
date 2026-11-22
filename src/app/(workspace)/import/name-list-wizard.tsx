@@ -1,6 +1,6 @@
 "use client";
 
-import { GuestSide } from "@prisma/client";
+import { GuestSide, PipelineStatus } from "@prisma/client";
 import { Loader2 } from "lucide-react";
 import {
   startTransition,
@@ -79,7 +79,7 @@ function seedDraft(row: NameListMatchRow): DraftRow {
   if (row.confidence === "ambiguous" || row.confidence === "unique_given") {
     return { ...shared, decision: "pick", selected: null };
   }
-  return { ...shared, decision: "none", selected: null };
+  return { ...shared, decision: "add", selected: null };
 }
 
 function toDecision(row: DraftRow): NameListDecision {
@@ -96,6 +96,7 @@ function toDecision(row: DraftRow): NameListDecision {
       givenName: row.name.givenName,
       familyName: row.name.familyName,
       allocatedSeats: row.name.allocatedSeats,
+      phoneOriginal: row.name.phoneOriginal,
     };
   }
   if (row.decision === "matched" && row.selected?.contactId) {
@@ -356,6 +357,9 @@ export function NameListWizard({
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [listSide, setListSide] = useState<GuestSide | null>(null);
+  const [destination, setDestination] = useState<
+    typeof PipelineStatus.INVITE | typeof PipelineStatus.MAYBE
+  >(PipelineStatus.INVITE);
   const [nickname, setNickname] = useState("");
   const [edits, setEdits] = useState<Record<number, Partial<DraftRow>>>({});
   const [dismissed, setDismissed] = useState(false);
@@ -483,6 +487,7 @@ export function NameListWizard({
       const data = new FormData();
       data.set("listSide", listSide);
       data.set("nickname", listName);
+      data.set("nextStatus", destination);
       data.set("decisions", JSON.stringify(drafts.map(toDecision)));
       confirmAction(data);
     });
@@ -493,6 +498,20 @@ export function NameListWizard({
     setEdits({});
     setFindIndex(null);
     textareaRef.current?.focus();
+  }
+
+  function addRemainingAsNew() {
+    const next: Record<number, Partial<DraftRow>> = { ...edits };
+    for (const row of drafts) {
+      if (row.decision === "none" || row.decision === "pick") {
+        next[row.index] = {
+          ...next[row.index],
+          decision: "add",
+          selected: null,
+        };
+      }
+    }
+    setEdits(next);
   }
 
   const attention = drafts.filter(needsAttention);
@@ -512,6 +531,7 @@ export function NameListWizard({
   const leftOff = attention.length;
   const inviteCount = matchedCount + addCount;
   const listName = parseNickname(nickname);
+  const landingMaybe = destination === PipelineStatus.MAYBE;
   const canInvite = Boolean(listSide) && Boolean(listName) && inviteCount > 0;
   const skippedCount =
     previewState?.ok === true ? previewState.skippedCount : 0;
@@ -716,9 +736,40 @@ export function NameListWizard({
           </div>
           {!listSide ? (
             <p className="mt-2 text-sm text-ink-muted">
-              Required. Invite needs a side.
+              Required. Whose list this is.
             </p>
           ) : null}
+        </div>
+        <div className="sm:col-span-2">
+          <p className="text-sm font-medium" id="name-list-destination">
+            Land on
+          </p>
+          <div
+            className="mt-2 flex flex-wrap gap-2"
+            role="group"
+            aria-labelledby="name-list-destination"
+          >
+            <Button
+              type="button"
+              size="sm"
+              variant={
+                destination === PipelineStatus.INVITE ? "default" : "secondary"
+              }
+              onClick={() => setDestination(PipelineStatus.INVITE)}
+            >
+              Invite
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={
+                destination === PipelineStatus.MAYBE ? "default" : "secondary"
+              }
+              onClick={() => setDestination(PipelineStatus.MAYBE)}
+            >
+              Maybe
+            </Button>
+          </div>
         </div>
       </div>
     );
@@ -756,7 +807,8 @@ export function NameListWizard({
         ) : null}
         {attention.length === 0 ? (
           <p className="text-[15px] leading-6 text-ink md:hidden" role="status">
-            Every name has a decision. Name the list and invite.
+            Every name has a decision. Name the list and send them to Invite or
+            Maybe.
           </p>
         ) : null}
         {nicknameFields}
@@ -811,7 +863,25 @@ export function NameListWizard({
             <span className="tabular-nums text-oxide">{drafts.length}</span>
           </button>
         </div>
-        {leftOff > 0 && filter !== "matched" ? (
+        {attention.length > 0 ? (
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            {leftOff > 0 && filter !== "matched" ? (
+              <p className="text-sm text-ink-muted" role="status">
+                {leftOff} {leftOff === 1 ? "name" : "names"} will be left off.
+              </p>
+            ) : (
+              <span />
+            )}
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={addRemainingAsNew}
+            >
+              Add remaining as new
+            </Button>
+          </div>
+        ) : leftOff > 0 && filter !== "matched" ? (
           <p className="text-sm text-ink-muted" role="status">
             {leftOff} {leftOff === 1 ? "name" : "names"} will be left off.
           </p>
@@ -841,7 +911,8 @@ export function NameListWizard({
                       {row.selected
                         ? `${row.selected.displayName} · ${row.selected.phone}`
                         : row.decision === "add"
-                          ? "Invite without a number. Add a phone later."
+                          ? (row.name.phoneOriginal ??
+                            "No number yet. Add a phone later.")
                           : "No match yet"}
                     </p>
                   </div>
@@ -905,7 +976,7 @@ export function NameListWizard({
                     </td>
                     <td className="px-4 py-3 tabular-nums text-ink-muted">
                       {row.decision === "add"
-                        ? "No number"
+                        ? (row.name.phoneOriginal ?? "No number")
                         : (row.selected?.phone ??
                           yesCandidate?.phone ??
                           "—")}
@@ -989,10 +1060,14 @@ export function NameListWizard({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm tabular-nums text-ink-muted">
               {!listSide || !listName
-                ? `Name the list and pick whose it is, then invite ${inviteCount}.`
+                ? landingMaybe
+                  ? `Name the list and pick whose it is, then send ${inviteCount} to Maybe.`
+                  : `Name the list and pick whose it is, then invite ${inviteCount}.`
                 : inviteCount === 0
-                  ? "Match or add someone before inviting."
-                  : `Invite ${inviteCount} ${inviteCount === 1 ? "person" : "people"}.`}
+                  ? "Match or add someone before confirming."
+                  : landingMaybe
+                    ? `Send ${inviteCount} ${inviteCount === 1 ? "person" : "people"} to Maybe.`
+                    : `Invite ${inviteCount} ${inviteCount === 1 ? "person" : "people"}.`}
             </p>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="ghost" onClick={clearList}>
@@ -1002,8 +1077,10 @@ export function NameListWizard({
                 {confirmPending ? (
                   <>
                     <Loader2 className="animate-spin" />
-                    Inviting…
+                    {landingMaybe ? "Sending…" : "Inviting…"}
                   </>
+                ) : landingMaybe ? (
+                  `Send ${inviteCount} to Maybe`
                 ) : (
                   `Invite ${inviteCount}`
                 )}
@@ -1045,7 +1122,7 @@ export function NameListWizard({
   return (
     <form onSubmit={onPreview} className="flex flex-col gap-6">
       <div>
-        <Label htmlFor={pasteId}>Name list</Label>
+        <Label htmlFor={pasteId}>Add a list</Label>
         <Textarea
           ref={textareaRef}
           id={pasteId}
@@ -1056,14 +1133,15 @@ export function NameListWizard({
           spellCheck={false}
           autoFocus
           className="mt-2 min-h-40"
-          placeholder="Dana Levi&#10;Amit&#10;Yossi Cohen"
+          placeholder="Dana Levi 054-303-4040&#10;Amit&#10;Yossi Cohen +972501112233"
         />
         {!text.trim() ? (
           <div className="mt-3">
-            <p className="text-lg font-medium">Paste a name list</p>
+            <p className="text-lg font-medium">Paste a list</p>
             <p className="mt-1 max-w-md text-[15px] leading-6 text-ink-muted">
-              WhatsApp, Notes, or a column of names. Headings like Family or
-              Mom’s side are skipped. Same first names need a tap, then invite.
+              WhatsApp, Notes, or a spreadsheet of names and numbers. Headings
+              like Family or Mom’s side are skipped. Same first names need a
+              tap. Then send them to Invite or Maybe.
             </p>
           </div>
         ) : null}

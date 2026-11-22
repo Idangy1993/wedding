@@ -222,9 +222,22 @@ Paste a name list, match safely, keep imported lists, export RSVP CSVs.
 
 **Quality gate:** parse/match unit tests; export CSV tests; browser paste → match → invite; download Invite CSV.
 
+## Phase 9 — WhatsApp dispatcher (done)
+
+Couple sends from People → Invite via Green API. Public `/rsvp/[token]` is unchanged.
+
+**Shipped**
+
+- Green API adapter (`src/lib/dispatch/`): chat id, `getStateInstance`, `sendMessage`.
+- People → Invite **Send WhatsApp** confirm sheet (ready / missing phone / awaiting). Drawer send / send again. Editable phone (fingerprint restamped).
+- `DispatchLog` for each attempt. `NOT_SENT` → `PENDING` only when Green API queues the message.
+- Copy WhatsApp remains the fallback. Keys stay optional at boot; required at send.
+
+**Quality gate:** fake-provider tests (phone fallback, unauthorized instance, no status flip on fail, bulk cap 25); one contact-phone guest and one name-list guest (after adding a phone) can be sent; token page still writes Yes/No.
+
 ## Later (not this horizon)
 
-- **Dispatcher:** templates with `{{name}}` and `{{rsvp_link}}`; SMS / WhatsApp; dispatch log. Server-only. List CSV export for that merge is shipped; sending is not.
+- SMS send. Delivery webhooks (`DELIVERED`).
 - **Analytics & live reception:** confirmed / declined / pending / dietary totals; catering export; seating matrix; check-in (`ArrivalStatus`, `CheckInEvent`).
 - Kanban planning board (code exists; not the daily home).
 

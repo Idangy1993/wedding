@@ -274,6 +274,56 @@ test("updatePersonDetails writes guest and contact names plus seats", async () =
   expect(updated?.fullName).toBe("Hila Barak");
 });
 
+test("updatePersonDetails writes a phone and restamps the fingerprint", async () => {
+  const { wedding, contact } = await seedContact();
+  const assigned = await assignContactToSide(prisma, {
+    contactId: contact.id,
+    side: GuestSide.PARTNER_A,
+  });
+  await updatePersonDetails(prisma, {
+    weddingId: wedding.id,
+    contactId: contact.id,
+    guestId: assigned.createdGuestId,
+    displayName: "Hila Bar",
+    phone: "052-999-8877",
+  });
+  const guest = await prisma.guest.findUnique({
+    where: { id: assigned.createdGuestId! },
+  });
+  const updated = await prisma.contact.findUnique({ where: { id: contact.id } });
+  expect(guest?.phoneE164).toBe("+972529998877");
+  expect(updated?.phonesE164).toEqual(["+972529998877"]);
+  expect(updated?.fingerprint).toBe(
+    contactFingerprint({
+      fullName: "Hila Bar",
+      givenName: "Hila",
+      familyName: "Bar",
+      phonesE164: ["+972529998877"],
+      emails: contact.emails,
+    }),
+  );
+});
+
+test("updatePersonDetails can add a phone to a guest with no contact", async () => {
+  const { wedding } = await seedContact();
+  const guest = await createGuestFromName(prisma, {
+    weddingId: wedding.id,
+    displayName: "Aunt Shira",
+    givenName: "Shira",
+    familyName: null,
+    side: GuestSide.PARTNER_A,
+  });
+  await updatePersonDetails(prisma, {
+    weddingId: wedding.id,
+    contactId: null,
+    guestId: guest.id,
+    displayName: "Aunt Shira",
+    phone: "054-111-2233",
+  });
+  const updated = await prisma.guest.findUnique({ where: { id: guest.id } });
+  expect(updated?.phoneE164).toBe("+972541112233");
+});
+
 test("updatePersonDetails can rename a guest with no contact", async () => {
   const { wedding } = await seedContact();
   const guest = await createGuestFromName(prisma, {

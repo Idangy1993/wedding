@@ -14,6 +14,7 @@ type IndexedPerson = NameListCandidate & {
   foldedGiven: string | null;
   foldedFamily: string | null;
   tokens: string[];
+  phonesE164: string[];
 };
 
 function tokensOf(value: string): string[] {
@@ -50,6 +51,7 @@ function indexPerson(person: NameListPerson): IndexedPerson {
     foldedGiven: foldedGiven || null,
     foldedFamily: foldedFamily || null,
     tokens: tokensOf(person.displayName),
+    phonesE164: person.phonesE164,
   };
 }
 
@@ -181,6 +183,29 @@ export function matchNameList(
   }
 
   names.forEach((name, index) => {
+    if (!name.phoneE164) {
+      return;
+    }
+    const hits = indexed.filter((person) =>
+      person.phonesE164.includes(name.phoneE164!),
+    );
+    const open = openHits(hits);
+    if (hits.length === 1 && open.length === 1) {
+      claim(index, name, open, "exact");
+    } else if (hits.length > 1) {
+      rows[index] = rowOf(
+        index,
+        name,
+        "ambiguous",
+        open.length > 0 ? open : hits,
+      );
+    }
+  });
+
+  names.forEach((name, index) => {
+    if (rows[index]) {
+      return;
+    }
     const hits = hitsOf(name, indexed, isExact);
     const open = openHits(hits);
     if (hits.length === 1 && open.length === 1) {
@@ -236,6 +261,11 @@ export function filterDirectory(
     if (!folded) {
       return true;
     }
-    return foldName(person.displayName).includes(folded);
+    const digits = query.replace(/\D/g, "");
+    return (
+      foldName(person.displayName).includes(folded) ||
+      (digits.length >= 3 &&
+        person.phone.replace(/\D/g, "").includes(digits))
+    );
   });
 }

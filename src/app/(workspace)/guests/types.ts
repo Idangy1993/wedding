@@ -25,6 +25,11 @@ export type PersonRow = {
   rsvpMessage: string | null;
 };
 
+export type CountWithSeats = {
+  people: number;
+  seats: number;
+};
+
 export type PeopleCounts = {
   unassigned: number;
   invite: number;
@@ -36,12 +41,14 @@ export type PeopleCounts = {
   headcount: number;
   attendingHeadcount: number;
   invitedSeats: number;
+  maybeSeats: number;
+  trashSeats: number;
   venueCapacity: number | null;
 };
 
 export type OwnerCounts = {
-  all: number;
-  partnerA: number;
-  partnerB: number;
-  shared: number;
+  all: CountWithSeats;
+  partnerA: CountWithSeats;
+  partnerB: CountWithSeats;
+  shared: CountWithSeats;
 };

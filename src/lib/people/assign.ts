@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { applyPipelineDecision } from "@/lib/contacts/triage";
 import { assembleContact, personDisplayName } from "@/lib/contacts/assemble";
 import { contactFingerprint } from "@/lib/contacts/fingerprint";
+import { normalizePhones } from "@/lib/contacts/phone";
 import {
   addImportTag,
   addListTag,
@@ -85,11 +86,13 @@ export async function confirmNameList(
     side: AssignableSide;
     nickname: string;
     decisions: NameListDecision[];
+    nextStatus?: typeof PipelineStatus.INVITE | typeof PipelineStatus.MAYBE;
   },
 ) {
   if (!isAssignableSide(input.side)) {
     throw new Error("Pick who this person belongs with.");
   }
+  const nextStatus = input.nextStatus ?? PipelineStatus.INVITE;
 
   const kept = input.decisions.filter((decision) => decision.kind !== "skip");
   const record = await createNameListImport(db, {
@@ -110,7 +113,7 @@ export async function confirmNameList(
   let skippedCount = 0;
   let alreadyInvitedCount = 0;
 
-  async function attachAndInvite(contactId: string) {
+  async function attachAndPromote(contactId: string) {
     if (claimedContacts.has(contactId)) {
       throw new Error("That person is already matched on this list.");
     }
@@ -121,9 +124,24 @@ export async function confirmNameList(
       importId: record.id,
       side: input.side,
     });
+    const contact = await db.contact.findUnique({
+      where: { id: contactId },
+      select: {
+        pipelineStatus: true,
+        guest: { select: { pipelineStatus: true } },
+      },
+    });
+    if (!contact) {
+      throw new Error("Contact not found.");
+    }
+    const current =
+      contact.guest?.pipelineStatus ?? contact.pipelineStatus;
+    if (current === PipelineStatus.INVITE) {
+      return;
+    }
     await applyPipelineDecision(db, {
       contactId,
-      nextStatus: PipelineStatus.INVITE,
+      nextStatus,
       side: input.side,
     });
   }
@@ -150,22 +168,26 @@ export async function confirmNameList(
         fullName: decision.displayName,
         givenName: decision.givenName,
         familyName: decision.familyName,
-        phones: [],
+        phones: decision.phoneOriginal ? [decision.phoneOriginal] : [],
         emails: [],
         raw: { source: "name-list" },
       });
       if (!assembled) {
         throw new Error("Add a name before inviting.");
       }
+      const phoneE164 = assembled.phonesE164[0] ?? null;
       const existing = await db.contact.findFirst({
         where: {
           weddingId: input.weddingId,
-          fingerprint: assembled.fingerprint,
+          OR: [
+            { fingerprint: assembled.fingerprint },
+            ...(phoneE164 ? [{ phonesE164: { has: phoneE164 } }] : []),
+          ],
         },
         select: { id: true },
       });
       if (existing) {
-        await attachAndInvite(existing.id);
+        await attachAndPromote(existing.id);
       } else {
         const created = await db.contact.create({
           data: {
@@ -190,15 +212,21 @@ export async function confirmNameList(
         claimedContacts.add(created.id);
         await applyPipelineDecision(db, {
           contactId: created.id,
-          nextStatus: PipelineStatus.INVITE,
+          nextStatus,
           side: input.side,
         });
+        if (decision.allocatedSeats !== 1) {
+          await db.guest.updateMany({
+            where: { contactId: created.id },
+            data: { allocatedSeats: decision.allocatedSeats },
+          });
+        }
       }
       addedCount += 1;
       continue;
     }
     if (decision.kind === "match") {
-      await attachAndInvite(decision.contactId);
+      await attachAndPromote(decision.contactId);
       invitedCount += 1;
       continue;
     }
@@ -208,19 +236,19 @@ export async function confirmNameList(
     }
     const guest = await db.guest.findFirst({
       where: { id: decision.guestId, weddingId: input.weddingId },
-      select: { id: true, contactId: true },
+      select: { id: true, contactId: true, pipelineStatus: true },
     });
     if (!guest) {
       throw new Error("Guest not found.");
     }
     claimedGuests.add(decision.guestId);
     if (guest.contactId) {
-      await attachAndInvite(guest.contactId);
-    } else {
+      await attachAndPromote(guest.contactId);
+    } else if (guest.pipelineStatus !== PipelineStatus.INVITE) {
       await db.guest.update({
         where: { id: guest.id },
         data: {
-          pipelineStatus: PipelineStatus.INVITE,
+          pipelineStatus: nextStatus,
           side: input.side,
         },
       });
@@ -359,6 +387,7 @@ export async function updatePersonDetails(
     guestId: string | null;
     displayName: string;
     allocatedSeats?: number;
+    phone?: string;
   },
 ) {
   if (!input.contactId && !input.guestId) {
@@ -370,6 +399,19 @@ export async function updatePersonDetails(
     (!Number.isInteger(input.allocatedSeats) || input.allocatedSeats < 1)
   ) {
     throw new Error("Seats must be at least 1.");
+  }
+
+  let phones: { original: string[]; e164: string[] } | null = null;
+  if (input.phone !== undefined) {
+    const trimmed = input.phone.trim();
+    if (trimmed) {
+      phones = normalizePhones([trimmed]);
+      if (phones.e164.length === 0) {
+        throw new Error("Add a phone number we can send to.");
+      }
+    } else {
+      phones = { original: [], e164: [] };
+    }
   }
 
   let guest = input.guestId
@@ -416,15 +458,19 @@ export async function updatePersonDetails(
             ...(input.allocatedSeats !== undefined
               ? { allocatedSeats: input.allocatedSeats }
               : {}),
+            ...(phones
+              ? { phoneE164: phones.e164[0] ?? null }
+              : {}),
           },
         });
       }
       if (contact) {
+        const phonesE164 = phones ? phones.e164 : contact.phonesE164;
         const fingerprint = contactFingerprint({
           fullName: names.displayName,
           givenName: names.givenName,
           familyName: names.familyName,
-          phonesE164: contact.phonesE164,
+          phonesE164,
           emails: contact.emails,
         });
         const clash = await tx.contact.findFirst({
@@ -445,6 +491,12 @@ export async function updatePersonDetails(
             givenName: names.givenName,
             familyName: names.familyName,
             fingerprint,
+            ...(phones
+              ? {
+                  phonesE164: phones.e164,
+                  phonesOriginal: phones.original,
+                }
+              : {}),
           },
         });
       }

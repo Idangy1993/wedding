@@ -1,5 +1,5 @@
 import { foldName } from "@/lib/contacts/fingerprint";
-import { looksLikePhoneName } from "@/lib/contacts/phone";
+import { looksLikePhoneName, normalizePhone } from "@/lib/contacts/phone";
 import { parseCsv, headerIndex } from "@/lib/contacts/csv";
 import type { ParsedName, ParsedNameList, SkippedNameLine } from "@/lib/names/types";
 
@@ -16,6 +16,15 @@ const BULLET = /^(?:\d+[.)]\s+|[-*•]\s+)/;
 const NAME_HEADERS = ["name", "full name", "full_name", "display name"];
 const FIRST_HEADERS = ["first name", "given name", "first", "given"];
 const LAST_HEADERS = ["last name", "family name", "last", "family"];
+const PHONE_HEADERS = [
+  "phone",
+  "mobile",
+  "cell",
+  "tel",
+  "telephone",
+  "number",
+  "טלפון",
+];
 const HEADING_SUFFIX =
   /(?:^|[\s'’])(?:side|list|friends|friend|guests|guest|notes|note|rsvp)\s*$/i;
 const HEBREW_HEADING_SUFFIX = /(?:צד(?:\s+ה?(?:כלה|חתן))?|רשימ[הת]|חברים|אורחים)\s*$/;
@@ -257,7 +266,45 @@ export function splitGivenFamily(displayName: string): {
   };
 }
 
-function toParsedName(raw: string, displayName: string, allocatedSeats: number): ParsedName {
+function extractPhone(line: string): {
+  rest: string;
+  phoneOriginal: string | null;
+} {
+  const matches = line.match(/(?:\+?\d[\d\s().\-]{6,}\d)/g) ?? [];
+  for (const chunk of matches) {
+    const trimmed = chunk.trim();
+    if (!normalizePhone(trimmed)) {
+      continue;
+    }
+    const rest = line
+      .replace(chunk, " ")
+      .replace(/[\s,;:：\-–—]+/g, " ")
+      .trim();
+    return { rest, phoneOriginal: trimmed };
+  }
+  return { rest: line, phoneOriginal: null };
+}
+
+function applyPhone(
+  name: ParsedName,
+  phoneOriginal: string | null,
+): ParsedName {
+  if (!phoneOriginal || name.phoneOriginal) {
+    return name;
+  }
+  return {
+    ...name,
+    phoneOriginal,
+    phoneE164: normalizePhone(phoneOriginal),
+  };
+}
+
+function toParsedName(
+  raw: string,
+  displayName: string,
+  allocatedSeats: number,
+  phoneOriginal: string | null = null,
+): ParsedName {
   const parts = splitGivenFamily(displayName);
   return {
     raw,
@@ -265,6 +312,8 @@ function toParsedName(raw: string, displayName: string, allocatedSeats: number):
     givenName: parts.givenName,
     familyName: parts.familyName,
     allocatedSeats,
+    phoneOriginal,
+    phoneE164: phoneOriginal ? normalizePhone(phoneOriginal) : null,
   };
 }
 
@@ -290,12 +339,16 @@ function namesFromCsv(text: string): string[] {
   const nameIdx = headerValue(headers, NAME_HEADERS);
   const firstIdx = headerValue(headers, FIRST_HEADERS);
   const lastIdx = headerValue(headers, LAST_HEADERS);
+  const phoneIdx = headerValue(headers, PHONE_HEADERS);
   const hasHeader =
     nameIdx !== undefined ||
     (firstIdx !== undefined && lastIdx !== undefined);
   const body = hasHeader ? rows.slice(1) : rows;
   const result: string[] = [];
   for (const row of body) {
+    const phone = phoneIdx !== undefined ? row[phoneIdx]?.trim() ?? "" : "";
+    const withPhone = (named: string) =>
+      phone && looksLikePhoneName(phone) ? `${named}\t${phone}` : named;
     if (hasHeader && firstIdx !== undefined && lastIdx !== undefined) {
       const composed = [row[firstIdx], row[lastIdx]]
         .map((cell) => cell?.trim() ?? "")
@@ -304,21 +357,27 @@ function namesFromCsv(text: string): string[] {
       const named =
         nameIdx !== undefined ? row[nameIdx]?.trim() || composed : composed;
       if (named) {
-        result.push(named);
+        result.push(withPhone(named));
       }
       continue;
     }
     if (hasHeader && nameIdx !== undefined) {
       const named = row[nameIdx]?.trim() ?? "";
       if (named) {
-        result.push(named);
+        result.push(withPhone(named));
       }
       continue;
     }
     const first = row[0]?.trim() ?? "";
-    if (first) {
-      result.push(first);
+    if (!first) {
+      continue;
     }
+    const second = row[1]?.trim() ?? "";
+    if (second && looksLikePhoneName(second)) {
+      result.push(`${first}\t${second}`);
+      continue;
+    }
+    result.push(first);
   }
   return result;
 }
@@ -333,6 +392,7 @@ function looksLikeNameHeader(line: string): boolean {
   }
   return (
     NAME_HEADERS.some((name) => header.includes(name)) ||
+    PHONE_HEADERS.some((name) => header.includes(name)) ||
     (FIRST_HEADERS.some((name) => header.includes(name)) &&
       LAST_HEADERS.some((name) => header.includes(name)))
   );
@@ -348,7 +408,16 @@ function sourceLines(text: string): string[] {
   }
   const lines = trimmed.split(/\r?\n/);
   if (lines.length === 1 && trimmed.includes(",")) {
-    return trimmed.split(",").map((part) => part.trim()).filter(Boolean);
+    const parts = trimmed.split(",").map((part) => part.trim()).filter(Boolean);
+    const grouped: string[] = [];
+    for (const part of parts) {
+      if (looksLikePhoneName(part) && grouped.length > 0) {
+        grouped[grouped.length - 1] = `${grouped[grouped.length - 1]}\t${part}`;
+      } else {
+        grouped.push(part);
+      }
+    }
+    return grouped;
   }
   return lines;
 }
@@ -358,15 +427,27 @@ export function parseNameListDetailed(text: string): ParsedNameList {
   const skipped: SkippedNameLine[] = [];
   for (const line of sourceLines(text)) {
     const stripped = stripLine(line);
-    if (!usable(stripped)) {
+    if (!stripped) {
       continue;
     }
-    const skipWhole = classifySkippedLine(stripped);
+    if (looksLikePhoneName(stripped)) {
+      const last = names[names.length - 1];
+      if (last) {
+        names[names.length - 1] = applyPhone(last, stripped);
+      }
+      continue;
+    }
+    const extracted = extractPhone(stripped);
+    const working = extracted.rest || stripped;
+    if (!usable(working)) {
+      continue;
+    }
+    const skipWhole = classifySkippedLine(working);
     if (skipWhole) {
-      skipped.push({ raw: stripped, reason: skipWhole });
+      skipped.push({ raw: working, reason: skipWhole });
       continue;
     }
-    const { name, allocatedSeats } = splitSeats(stripped);
+    const { name, allocatedSeats } = splitSeats(working);
     if (!usable(name)) {
       continue;
     }
@@ -375,18 +456,26 @@ export function parseNameListDetailed(text: string): ParsedNameList {
       skipped.push({ raw: name, reason: skipName });
       continue;
     }
-    for (const piece of splitCouple(name)) {
+    const pieces = splitCouple(name);
+    pieces.forEach((piece, pieceIndex) => {
       const displayName = usable(piece);
       if (!displayName) {
-        continue;
+        return;
       }
       const skipPiece = classifySkippedLine(displayName);
       if (skipPiece) {
         skipped.push({ raw: displayName, reason: skipPiece });
-        continue;
+        return;
       }
-      names.push(toParsedName(line, displayName, allocatedSeats));
-    }
+      names.push(
+        toParsedName(
+          line,
+          displayName,
+          allocatedSeats,
+          pieceIndex === 0 ? extracted.phoneOriginal : null,
+        ),
+      );
+    });
   }
   return { names, skipped };
 }

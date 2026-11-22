@@ -4,6 +4,8 @@ export type ParsedName = {
   givenName: string | null;
   familyName: string | null;
   allocatedSeats: number;
+  phoneOriginal: string | null;
+  phoneE164: string | null;
 };
 
 export type SkippedNameLine = {
@@ -55,6 +57,7 @@ export type NameListDecision =
       givenName: string | null;
       familyName: string | null;
       allocatedSeats: number;
+      phoneOriginal?: string | null;
     }
   | { kind: "skip" }
   | { kind: "already_invited"; contactId?: string };

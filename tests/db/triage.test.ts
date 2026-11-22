@@ -67,6 +67,51 @@ test("invite uses the list tag when no side is passed", async () => {
   expect(stored?.pipelineStatus).toBe(PipelineStatus.MAYBE);
 });
 
+test("overlap without an explicit side becomes Both", async () => {
+  const { contact } = await seedContact();
+  await prisma.contact.update({
+    where: { id: contact.id },
+    data: {
+      heuristicTags: ["list:partner_a", "list:partner_b", "list:overlap"],
+    },
+  });
+
+  const result = await applyPipelineDecision(prisma, {
+    contactId: contact.id,
+    nextStatus: PipelineStatus.INVITE,
+  });
+
+  const stored = await prisma.contact.findUnique({
+    where: { id: contact.id },
+    include: { guest: true },
+  });
+  expect(stored?.guest?.side).toBe(GuestSide.SHARED);
+  expect(stored?.heuristicTags).toEqual(["list:shared"]);
+});
+
+test("invite from one partner claims an overlap contact", async () => {
+  const { contact } = await seedContact();
+  await prisma.contact.update({
+    where: { id: contact.id },
+    data: {
+      heuristicTags: ["list:partner_a", "list:partner_b", "list:overlap"],
+    },
+  });
+
+  await applyPipelineDecision(prisma, {
+    contactId: contact.id,
+    nextStatus: PipelineStatus.INVITE,
+    side: GuestSide.PARTNER_A,
+  });
+
+  const stored = await prisma.contact.findUnique({
+    where: { id: contact.id },
+    include: { guest: true },
+  });
+  expect(stored?.guest?.side).toBe(GuestSide.PARTNER_A);
+  expect(stored?.heuristicTags).toEqual(["list:partner_a"]);
+});
+
 test("invite promotes a contact to a guest", async () => {
   const { wedding, contact } = await seedContact();
 

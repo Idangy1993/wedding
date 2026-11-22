@@ -326,6 +326,8 @@ export async function loadRsvpExport(
       !listOwnerMatches(
         listTagsForPerson(person.heuristicTags, person.side),
         listOwner,
+        person.side,
+        sideFilter === "unassigned" ? "leftover" : "union",
       )
     ) {
       return false;

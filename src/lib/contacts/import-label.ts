@@ -269,20 +269,68 @@ export function listTagsForPerson(
   return fromSide ? [...tags, fromSide] : tags;
 }
 
+export function personListOwner(
+  tags: string[],
+  side: GuestSide | null = null,
+): "partner_a" | "partner_b" | "shared" | null {
+  const hasA = tags.includes(LIST_TAG.PARTNER_A);
+  const hasB = tags.includes(LIST_TAG.PARTNER_B);
+  const hasShared =
+    tags.includes(LIST_TAG.SHARED) || side === GuestSide.SHARED;
+  if (hasShared || (hasA && hasB)) {
+    return "shared";
+  }
+  if (side === GuestSide.PARTNER_A || hasA) {
+    return "partner_a";
+  }
+  if (side === GuestSide.PARTNER_B || hasB) {
+    return "partner_b";
+  }
+  return null;
+}
+
+export type ListOwnerAllMode = "union" | "leftover";
+
 export function listOwnerMatches(
   tags: string[],
   owner: ListOwnerFilter,
+  side: GuestSide | null = null,
+  allMode: ListOwnerAllMode = "union",
 ): boolean {
   if (owner === "all") {
+    if (allMode === "leftover") {
+      return personListOwner(tags, side) === null;
+    }
     return true;
   }
+  return personListOwner(tags, side) === owner;
+}
+
+export function inviteSideFromContext(
+  owner: ListOwnerFilter,
+  tags: string[],
+): typeof GuestSide.PARTNER_A | typeof GuestSide.PARTNER_B | typeof GuestSide.SHARED {
   if (owner === "partner_a") {
-    return tags.includes(LIST_TAG.PARTNER_A);
+    return GuestSide.PARTNER_A;
   }
   if (owner === "partner_b") {
-    return tags.includes(LIST_TAG.PARTNER_B);
+    return GuestSide.PARTNER_B;
   }
-  return tags.includes(LIST_TAG.SHARED);
+  if (owner === "shared") {
+    return GuestSide.SHARED;
+  }
+  const hasA = tags.includes(LIST_TAG.PARTNER_A);
+  const hasB = tags.includes(LIST_TAG.PARTNER_B);
+  if (hasA && hasB) {
+    return GuestSide.SHARED;
+  }
+  if (hasA) {
+    return GuestSide.PARTNER_A;
+  }
+  if (hasB) {
+    return GuestSide.PARTNER_B;
+  }
+  return GuestSide.SHARED;
 }
 
 function parsePipeline(raw: unknown): ImportPipeline | null {

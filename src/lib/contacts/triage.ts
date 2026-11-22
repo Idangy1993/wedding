@@ -4,7 +4,11 @@ import {
   type PrismaClient,
 } from "@prisma/client";
 import { randomUUID } from "node:crypto";
-import { sideFromListTags } from "@/lib/contacts/import-label";
+import {
+  LIST_TAG,
+  setListTag,
+  sideFromListTags,
+} from "@/lib/contacts/import-label";
 
 export type TriageResult = {
   contactId: string;
@@ -45,16 +49,25 @@ export async function applyPipelineDecision(
 
   const previousStatus = contact.pipelineStatus;
   let createdGuestId: string | null = null;
+  const taggedSide = sideFromListTags(contact.heuristicTags);
+  const overlap =
+    contact.heuristicTags.includes(LIST_TAG.PARTNER_A) &&
+    contact.heuristicTags.includes(LIST_TAG.PARTNER_B);
   const nextSide =
     (isAssignableSide(input.side) ? input.side : null) ??
-    sideFromListTags(contact.heuristicTags) ??
+    (overlap ? GuestSide.SHARED : taggedSide) ??
     (contact.guest && isAssignableSide(contact.guest.side)
       ? contact.guest.side
       : GuestSide.SHARED);
 
   await db.contact.update({
     where: { id: contact.id },
-    data: { pipelineStatus: input.nextStatus },
+    data: {
+      pipelineStatus: input.nextStatus,
+      ...(shouldPromote(input.nextStatus)
+        ? { heuristicTags: setListTag(contact.heuristicTags, nextSide) }
+        : {}),
+    },
   });
 
   if (shouldPromote(input.nextStatus)) {

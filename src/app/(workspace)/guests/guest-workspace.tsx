@@ -25,6 +25,7 @@ import {
 } from "@/app/(workspace)/guests/actions";
 import { AddContactForm } from "@/app/(workspace)/guests/add-contact-form";
 import { PersonDrawer } from "@/app/(workspace)/guests/person-drawer";
+import { SendWhatsAppSheet } from "@/app/(workspace)/guests/send-whatsapp";
 import {
   PersonInviteToggles,
   PersonListBadge,
@@ -42,6 +43,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useIsMobile, usePrefersReducedMotion } from "@/lib/media";
 import {
+  inviteSideFromContext,
   listOwnerToQuery,
   setListTag,
   toggleTag,
@@ -167,6 +169,37 @@ function rsvpHref(
   return qs ? `${pathname}?${qs}` : pathname;
 }
 
+function peopleSeatAria(people: number, seats: number): string {
+  const peopleLabel = people === 1 ? "person" : "people";
+  const seatLabel = seats === 1 ? "seat" : "seats";
+  return `${people} ${peopleLabel}, ${seats} ${seatLabel}`;
+}
+
+function PeopleSeatCount({
+  people,
+  seats,
+}: {
+  people: number;
+  seats?: number;
+}) {
+  if (seats == null || seats === 0) {
+    return <span className="tabular-nums text-oxide">{people}</span>;
+  }
+  return (
+    <span
+      className="tabular-nums text-oxide"
+      aria-label={peopleSeatAria(people, seats)}
+    >
+      {people}
+      {` · ${seats}`}
+    </span>
+  );
+}
+
+function seatsPhrase(n: number): string {
+  return `${n} ${n === 1 ? "seat" : "seats"}`;
+}
+
 function exportHref(searchParams: URLSearchParams): string {
   const params = new URLSearchParams();
   const side = searchParams.get("side");
@@ -231,6 +264,7 @@ function rsvpChipClass(status: RsvpStatus): string {
 const ROW_HEIGHT = 128;
 const OVERSCAN = 10;
 const VIRTUALIZE_AFTER = 50;
+const SSR_VIEWPORT_HEIGHT = 800;
 
 let peopleScrollY = 0;
 let peopleListTop = 0;
@@ -242,27 +276,38 @@ function readScrollY(): number {
   return window.scrollY || document.documentElement.scrollTop || 0;
 }
 
-function visibleRowCount(): number {
-  const height = typeof window === "undefined" ? 800 : window.innerHeight;
-  return Math.ceil(height / ROW_HEIGHT) + OVERSCAN * 2;
+function visibleRowCount(viewportHeight: number): number {
+  return Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
 }
 
 function sliceFromScroll(
   count: number,
   scrollY: number,
   listTop: number,
+  viewportHeight: number,
 ): { start: number; end: number } {
   const scrolled = Math.max(0, scrollY - listTop);
   const start = Math.max(0, Math.floor(scrolled / ROW_HEIGHT) - OVERSCAN);
-  return { start, end: Math.min(count, start + visibleRowCount()) };
+  return {
+    start,
+    end: Math.min(count, start + visibleRowCount(viewportHeight)),
+  };
 }
 
-function useWindowVirtualSlice(count: number) {
+function useWindowVirtualSlice(count: number, listKey: string) {
   const originRef = useRef<HTMLLIElement>(null);
+  const listKeyRef = useRef(listKey);
   const enabled = count > VIRTUALIZE_AFTER;
   const [slice, setSlice] = useState(() =>
-    sliceFromScroll(count, peopleScrollY, peopleListTop),
+    sliceFromScroll(count, 0, 0, SSR_VIEWPORT_HEIGHT),
   );
+
+  if (listKeyRef.current !== listKey) {
+    listKeyRef.current = listKey;
+    peopleScrollY = 0;
+    peopleListTop = 0;
+    setSlice(sliceFromScroll(count, 0, 0, SSR_VIEWPORT_HEIGHT));
+  }
 
   useLayoutEffect(() => {
     if (!enabled) {
@@ -273,7 +318,7 @@ function useWindowVirtualSlice(count: number) {
       peopleListTop = origin.getBoundingClientRect().top + readScrollY();
     }
     const y = peopleScrollY || readScrollY();
-    const next = sliceFromScroll(count, y, peopleListTop);
+    const next = sliceFromScroll(count, y, peopleListTop, window.innerHeight);
     setSlice((prev) =>
       prev.start === next.start && prev.end === next.end ? prev : next,
     );
@@ -281,7 +326,7 @@ function useWindowVirtualSlice(count: number) {
       window.scrollTo(0, peopleScrollY);
       requestAnimationFrame(() => window.scrollTo(0, peopleScrollY));
     }
-  }, [count, enabled]);
+  }, [count, enabled, listKey]);
 
   useEffect(() => {
     if (!enabled) {
@@ -295,7 +340,12 @@ function useWindowVirtualSlice(count: number) {
       if (origin && peopleListTop === 0) {
         peopleListTop = origin.getBoundingClientRect().top + y;
       }
-      const next = sliceFromScroll(count, y, peopleListTop);
+      const next = sliceFromScroll(
+        count,
+        y,
+        peopleListTop,
+        window.innerHeight,
+      );
       setSlice((prev) =>
         prev.start === next.start && prev.end === next.end ? prev : next,
       );
@@ -308,7 +358,7 @@ function useWindowVirtualSlice(count: number) {
       window.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
     };
-  }, [count, enabled]);
+  }, [count, enabled, listKey]);
 
   return {
     originRef,
@@ -337,6 +387,7 @@ export function GuestWorkspace({
   addedCount = 0,
   fromImport = false,
   whatsappTemplate,
+  whatsappConfigured,
 }: {
   people: PersonRow[];
   sideFilter: SideFilter;
@@ -352,6 +403,7 @@ export function GuestWorkspace({
   addedCount?: number;
   fromImport?: boolean;
   whatsappTemplate: string;
+  whatsappConfigured: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -378,6 +430,7 @@ export function GuestWorkspace({
     Record<string, PipelineStatus>
   >({});
   const [addingContact, setAddingContact] = useState(false);
+  const [sendingWhatsApp, setSendingWhatsApp] = useState(false);
   const isMobile = useIsMobile();
   const prefersReducedMotion = usePrefersReducedMotion();
   const swipeEnabled = isMobile && !prefersReducedMotion;
@@ -391,7 +444,10 @@ export function GuestWorkspace({
       return personMatchesSearch(row, needle);
     });
   }, [hiddenIds, people, searchValue]);
-  const virtual = useWindowVirtualSlice(rows.length);
+  const virtual = useWindowVirtualSlice(
+    rows.length,
+    `${sideFilter}:${listOwner}:${rsvpFilter}:${query}`,
+  );
   const visibleRows = rows.slice(virtual.start, virtual.end);
   const selectedRow =
     rows.find((row) => row.id === (selectedId ?? cursorId)) ??
@@ -426,6 +482,21 @@ export function GuestWorkspace({
   function displayCount(tab: PeopleTab): number {
     return Math.max(0, counts[tab] + countDelta[tab]);
   }
+
+  function tabSeats(tab: PeopleTab): number | undefined {
+    if (tab === "unassigned") {
+      return undefined;
+    }
+    if (tab === "invite") {
+      return counts.invitedSeats;
+    }
+    if (tab === "maybe") {
+      return counts.maybeSeats;
+    }
+    return counts.trashSeats;
+  }
+
+  const showSeatCounts = sideFilter !== "unassigned";
 
   const replaceParams = useCallback(
     (mutate: (params: URLSearchParams) => void) => {
@@ -562,6 +633,14 @@ export function GuestWorkspace({
   }, [router, undo]);
 
   function onDragStart(event: DragEvent, person: PersonRow) {
+    const target = event.target;
+    if (
+      target instanceof Element &&
+      target.closest("button, input, a, label, textarea")
+    ) {
+      event.preventDefault();
+      return;
+    }
     const payload: DragPayload = { kind: person.kind, id: person.id };
     event.dataTransfer.setData("application/json", JSON.stringify(payload));
     event.dataTransfer.effectAllowed = "move";
@@ -760,9 +839,11 @@ export function GuestWorkspace({
     : rsvpFilter !== "all"
       ? "Choose All to see everyone on Invite."
       : ownerLabel
-        ? `Import into ${ownerLabel}, or choose All to see everyone.`
+        ? isUnassigned
+          ? `Import into ${ownerLabel}. All is only people with no list yet.`
+          : `Import into ${ownerLabel}, or choose All to see everyone.`
         : isUnassigned
-          ? "Import a vCard or CSV. Invite or Maybe moves people off this list. Whoever stays is not invited."
+          ? `Whoever stays here has no list yet. Swipe Invite or Maybe, or send them to ${partnerAName}, ${partnerBName}, or Both.`
           : sideFilter === "trash"
             ? "People you send to Trash land here."
             : "Invite or Maybe from Review sends people here.";
@@ -832,7 +913,7 @@ export function GuestWorkspace({
       return next;
     });
     const staysOnFilter =
-      listOwner === "all" ||
+      (listOwner === "all" && !isUnassigned) ||
       (listOwner === "partner_a" && side === GuestSide.PARTNER_A) ||
       (listOwner === "partner_b" && side === GuestSide.PARTNER_B) ||
       (listOwner === "shared" && side === GuestSide.SHARED);
@@ -886,7 +967,11 @@ export function GuestWorkspace({
     const result = person.guestId
       ? await setPersonPipelineAction(person.guestId, next)
       : person.contactId
-        ? await triageContactAction(person.contactId, next)
+        ? await triageContactAction(
+            person.contactId,
+            next,
+            inviteSideFromContext(listOwner, tagsOf(person)),
+          )
         : { ok: false as const, message: "Could not update this person." };
     if (!result.ok) {
       setPipelineOverrides((current) => ({
@@ -968,9 +1053,20 @@ export function GuestWorkspace({
                       hall: counts.venueCapacity,
                     })
                   : currentList() === "maybe"
-                    ? `${displayCount("maybe")} on Maybe`
-                    : `${displayCount("trash")} in Trash`}
+                    ? `${displayCount("maybe")} on Maybe · ${seatsPhrase(counts.maybeSeats)}`
+                    : counts.trashSeats > 0
+                      ? `${displayCount("trash")} in Trash · ${seatsPhrase(counts.trashSeats)}`
+                      : `${displayCount("trash")} in Trash`}
           </p>
+          {sideFilter === "invite" ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setSendingWhatsApp(true)}
+            >
+              Send WhatsApp
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="sm"
@@ -1010,7 +1106,7 @@ export function GuestWorkspace({
             href="/import?mode=names"
             className={cn(buttonVariants({ variant: "outline", size: "sm" }), "no-underline")}
           >
-            Match a Name List
+            Add a list
           </Link>
         </div>
       </div>
@@ -1028,9 +1124,13 @@ export function GuestWorkspace({
       ) : null}
       {fromNames ? (
         <p className="mt-4 text-[15px] leading-6 text-ink" role="status">
-          {namesAdded === 1
-            ? "Invited 1 person from the name list."
-            : `Invited ${namesAdded} people from the name list.`}
+          {sideFilter === "maybe"
+            ? namesAdded === 1
+              ? "Sent 1 person to Maybe from the list."
+              : `Sent ${namesAdded} people to Maybe from the list.`
+            : namesAdded === 1
+              ? "Invited 1 person from the list."
+              : `Invited ${namesAdded} people from the list.`}
         </p>
       ) : null}
 
@@ -1073,9 +1173,10 @@ export function GuestWorkspace({
               )}
             >
               {filterLabel(item, partnerAName, partnerBName)}
-              <span className="tabular-nums text-oxide">
-                {displayCount(item)}
-              </span>
+              <PeopleSeatCount
+                people={displayCount(item)}
+                seats={tabSeats(item)}
+              />
             </Link>
           );
         })}
@@ -1115,7 +1216,10 @@ export function GuestWorkspace({
               )}
             >
               {item.label}
-              <span className="tabular-nums text-oxide">{item.count}</span>
+              <PeopleSeatCount
+                people={item.count.people}
+                seats={showSeatCounts ? item.count.seats : undefined}
+              />
             </Link>
           );
         })}
@@ -1378,14 +1482,14 @@ export function GuestWorkspace({
                       />
                     </div>
                   </div>
-                  {swipeEnabled ? null : (
+                  <div className="hidden shrink-0 md:block">
                     <PersonInviteToggles
                       pipeline={pipeline}
                       disabled={busy}
                       onSetPipeline={(next) => void onSetPipeline(person, next)}
                       onExclude={() => void exclude(person)}
                     />
-                  )}
+                  </div>
                 </div>
               </SwipeRow>
               </li>
@@ -1413,11 +1517,25 @@ export function GuestWorkspace({
           onClose={() => setAddingContact(false)}
           onCreated={onContactCreated}
         />
+      ) : sendingWhatsApp ? (
+        <SendWhatsAppSheet
+          rows={rows}
+          template={whatsappTemplate}
+          configured={whatsappConfigured}
+          onClose={() => setSendingWhatsApp(false)}
+          onSent={(message) => {
+            setStatusMessage(message);
+            setSendingWhatsApp(false);
+            router.refresh();
+          }}
+        />
       ) : drawerPerson ? (
         <PersonDrawer
           key={drawerPerson.id}
           person={drawerPerson}
+          listOwner={listOwner}
           whatsappTemplate={whatsappTemplate}
+          whatsappConfigured={whatsappConfigured}
           onClose={closeDrawer}
           onAssigned={(message) => {
             setStatusMessage(message);

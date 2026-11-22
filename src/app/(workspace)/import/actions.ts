@@ -157,7 +157,7 @@ export type NameListPreviewState =
 export type NameListConfirmState = { ok: false; message: string };
 
 function alreadyInvitedStatus(status: PipelineStatus): boolean {
-  return status === PipelineStatus.INVITE || status === PipelineStatus.MAYBE;
+  return status === PipelineStatus.INVITE;
 }
 
 async function loadNameListPeople(weddingId: string): Promise<NameListPerson[]> {
@@ -265,6 +265,10 @@ function parseNameListDecisions(raw: string): NameListDecision[] {
         givenName: typeof row.givenName === "string" ? row.givenName : null,
         familyName: typeof row.familyName === "string" ? row.familyName : null,
         allocatedSeats,
+        phoneOriginal:
+          typeof row.phoneOriginal === "string" && row.phoneOriginal
+            ? row.phoneOriginal
+            : null,
       });
       continue;
     }
@@ -339,6 +343,11 @@ export async function confirmNameListAction(
     return { ok: false, message: "Name this list (1–40 characters)." };
   }
 
+  const nextStatus =
+    String(formData.get("nextStatus") ?? "") === PipelineStatus.MAYBE
+      ? PipelineStatus.MAYBE
+      : PipelineStatus.INVITE;
+
   let invited = 0;
   let importId = "";
   try {
@@ -350,6 +359,7 @@ export async function confirmNameListAction(
       side: listSide,
       nickname,
       decisions,
+      nextStatus,
     });
     invited = result.invitedCount + result.addedCount;
     importId = result.importId;
@@ -358,10 +368,11 @@ export async function confirmNameListAction(
     revalidatePath("/", "layout");
   } catch (error) {
     const message =
-      error instanceof Error ? error.message : "Could not invite those people.";
+      error instanceof Error ? error.message : "Could not add those people.";
     return { ok: false, message };
   }
-  redirect(`/guests?side=invite&import=${importId}&added=${invited}&from=names`);
+  const tab = nextStatus === PipelineStatus.MAYBE ? "maybe" : "invite";
+  redirect(`/guests?side=${tab}&import=${importId}&added=${invited}&from=names`);
 }
 
 export type ListManageState = { ok: true } | { ok: false; message: string };

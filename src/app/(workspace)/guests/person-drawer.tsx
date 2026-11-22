@@ -6,6 +6,7 @@ import {
   excludeContactAction,
   excludeGuestAction,
   markRsvpSentAction,
+  sendWhatsAppAction,
   setPersonPipelineAction,
   triageContactAction,
   updatePersonDetailsAction,
@@ -17,6 +18,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { coupleRsvpLabel, fillRsvpMessage } from "@/lib/people/rsvp";
+import {
+  inviteSideFromContext,
+  type ListOwnerFilter,
+} from "@/lib/contacts/import-label";
 import {
   displayPhone,
   pipelineBadgeVariant,
@@ -42,18 +47,25 @@ function rsvpBadgeVariant(
 
 export function PersonDrawer({
   person,
+  listOwner,
   whatsappTemplate,
+  whatsappConfigured,
   onClose,
   onAssigned,
 }: {
   person: PersonRow;
+  listOwner: ListOwnerFilter;
   whatsappTemplate: string;
+  whatsappConfigured: boolean;
   onClose: () => void;
   onAssigned: (message: string) => void;
 }) {
   const titleId = useId();
   const nameId = useId();
   const seatsId = useId();
+  const phoneId = useId();
+  const initialPhone =
+    person.phonesE164[0] ?? person.phonesOriginal[0] ?? "";
   const [displayName, setDisplayName] = useState(person.displayName);
   const [savedName, setSavedName] = useState(person.displayName);
   const [seats, setSeats] = useState(
@@ -62,15 +74,23 @@ export function PersonDrawer({
   const [savedSeats, setSavedSeats] = useState(
     person.allocatedSeats != null ? String(person.allocatedSeats) : "1",
   );
+  const [phone, setPhone] = useState(initialPhone);
+  const [savedPhone, setSavedPhone] = useState(initialPhone);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<"link" | "whatsapp" | null>(null);
   const dirty =
     displayName.trim() !== savedName.trim() ||
+    phone.trim() !== savedPhone.trim() ||
     (person.guestId != null && seats !== savedSeats);
 
   const phones =
     person.phonesE164.length > 0 ? person.phonesE164 : person.phonesOriginal;
+  const canSend =
+    Boolean(person.guestId && person.rsvpToken) &&
+    Boolean(phone.trim() || phones[0]);
+  const sendAgain =
+    person.rsvpStatus != null && person.rsvpStatus !== RsvpStatus.NOT_SENT;
 
   function rsvpUrl(): string {
     if (!person.rsvpToken) {
@@ -151,6 +171,40 @@ export function PersonDrawer({
     }
   }
 
+  async function sendWhatsApp() {
+    if (!person.guestId || busy) {
+      return;
+    }
+    if (dirty) {
+      setError("Save changes first.");
+      return;
+    }
+    if (!canSend) {
+      setError("Add a phone first.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const result = await sendWhatsAppAction({
+        guestId: person.guestId,
+        sendAgain,
+        templateBody: whatsappTemplate,
+      });
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+      onAssigned(
+        sendAgain
+          ? `${displayName.trim() || person.displayName} · sent WhatsApp again`
+          : `${displayName.trim() || person.displayName} · sent WhatsApp · Awaiting`,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function markSent() {
     if (!person.guestId || busy) {
       return;
@@ -190,7 +244,11 @@ export function PersonDrawer({
           : person.guestId
             ? await setPersonPipelineAction(person.guestId, next)
             : person.contactId
-              ? await triageContactAction(person.contactId, next)
+              ? await triageContactAction(
+                  person.contactId,
+                  next,
+                  inviteSideFromContext(listOwner, person.heuristicTags),
+                )
               : { ok: false as const, message: "Could not update this person." };
       if (!result.ok) {
         setError(result.message);
@@ -230,6 +288,7 @@ export function PersonDrawer({
         guestId: person.guestId,
         displayName: nextName,
         allocatedSeats,
+        phone,
       });
       if (!result.ok) {
         setError(result.message);
@@ -237,6 +296,7 @@ export function PersonDrawer({
       }
       setDisplayName(nextName);
       setSavedName(nextName);
+      setSavedPhone(phone.trim());
       if (allocatedSeats !== undefined) {
         setSeats(String(allocatedSeats));
         setSavedSeats(String(allocatedSeats));
@@ -272,6 +332,19 @@ export function PersonDrawer({
             onChange={(event) => setDisplayName(event.target.value)}
           />
         </div>
+        <div>
+          <Label htmlFor={phoneId}>Phone</Label>
+          <Input
+            id={phoneId}
+            name="phone"
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            className="mt-2"
+            value={phone}
+            onChange={(event) => setPhone(event.target.value)}
+          />
+        </div>
         {person.guestId ? (
           <div>
             <Label htmlFor={seatsId}>Seats</Label>
@@ -302,12 +375,6 @@ export function PersonDrawer({
         </Button>
       </div>
       <dl className="mt-8 space-y-5 text-[15px] leading-6">
-        <div>
-          <dt className="text-sm text-ink-muted">Phone</dt>
-          <dd className="mt-1 tabular-nums text-ink">
-            {phones.length > 0 ? phones.join(" · ") : "No number"}
-          </dd>
-        </div>
         <div>
           <dt className="text-sm text-ink-muted">Email</dt>
           <dd className="mt-1 break-words text-ink">
@@ -363,6 +430,22 @@ export function PersonDrawer({
       {person.guestId && person.rsvpToken ? (
         <div className="mt-8 flex flex-col gap-2">
           <p className="text-sm font-medium">Share RSVP</p>
+          <Button
+            type="button"
+            onClick={() => void sendWhatsApp()}
+            disabled={busy || !whatsappConfigured || !canSend || dirty}
+          >
+            {sendAgain ? "Send Again" : "Send WhatsApp"}
+          </Button>
+          {!whatsappConfigured ? (
+            <p className="text-sm text-ink-muted">
+              WhatsApp send is not configured.
+            </p>
+          ) : dirty ? (
+            <p className="text-sm text-ink-muted">Save changes first.</p>
+          ) : !canSend ? (
+            <p className="text-sm text-ink-muted">Add a phone first.</p>
+          ) : null}
           <Button
             type="button"
             variant="outline"

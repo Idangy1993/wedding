@@ -6,7 +6,7 @@ The couple’s product lives here. Guests RSVP on a tokenized public page.
 
 ## Status
 
-**Phases 1–8 of this horizon are built.** Dispatcher send and live reception are Later. The app is not deployed to Vercel yet (Neon Postgres is connected).
+**Phases 1–9 of this horizon are built.** Live reception is Later. The app is not deployed to Vercel yet (Neon Postgres is connected).
 
 | Phase | Name | Status |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ The couple’s product lives here. Guests RSVP on a tokenized public page.
 | 6 | Allocation (seats, bulk) | Done |
 | 7 | Personalized guest RSVP page | Done |
 | 8 | Name lists, saved imports, RSVP export | Done |
-| Later | Dispatcher (SMS / WhatsApp) | Not started |
+| 9 | WhatsApp dispatcher (Green API) | Done |
 | Later | Analytics & live reception | Not started |
 
 Full roadmap and Design Bible: [docs/PLAN.md](docs/PLAN.md). UI follows Can’t Sit (Geist UI, Fraunces wordmark, lipstick pulse, app shell). Guest RSVP is a ceremony surface and must not leak into admin.
@@ -35,12 +35,13 @@ Mobile is the primary UX. Desktop is the dense variant.
 - **Export** on People (current tab / whose list / search) and on each saved import. CSV: `name,phone,email,seats,side,rsvp_link,rsvp_status` — `rsvp_link` is `/rsvp/{token}`.
 - Israeli phone normalization (`052-…` → `+972…`), fingerprint dedup, heuristic tags (Family, Work, Army, Vendor, DJ, Photographer).
 - Public `/rsvp/[token]`: meals, calendar, maps.
-- Schema also covers later work: seating, dispatch, check-in.
+- **WhatsApp send** on People → Invite (Green API). `DispatchLog` per attempt. Copy WhatsApp stays as fallback. Keep `GREEN_API_*` in local `.env`; set `APP_URL` to the public origin guests can open.
+- Schema also covers later work: seating, check-in.
 - Seed: Idan & Noam.
 
 ## What’s not built
 
-- SMS/WhatsApp send and logs.
+- SMS send, delivery webhooks.
 - RSVP analytics, catering export, door check-in, seating studio.
 - Auth (no login; first wedding in the DB is used).
 - Vercel production deploy.

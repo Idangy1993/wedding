@@ -7,6 +7,7 @@ import {
   fillRsvpMessage,
   inviteSeatTotals,
   parseRsvpFilter,
+  sumAllocatedSeats,
   personRsvpFromGuest,
   rsvpFilterToQuery,
   rsvpInviteSummary,
@@ -112,10 +113,21 @@ test("attending seats use latest headcount, invited seats use allocation", () =>
 test("formats the Invite header", () => {
   expect(
     rsvpInviteSummary({ attending: 12, invited: 48, hall: 180 }),
-  ).toBe("12 attending · 48 invited · 180 hall");
+  ).toBe("12 attending · 48 seats · 180 hall");
   expect(
     rsvpInviteSummary({ attending: 12, invited: 48, hall: null }),
-  ).toBe("12 attending · 48 invited");
+  ).toBe("12 attending · 48 seats");
+});
+
+test("sums allocated seats and skips vendors", () => {
+  expect(
+    sumAllocatedSeats([
+      { allocatedSeats: 2, side: GuestSide.PARTNER_A },
+      { allocatedSeats: 1, side: GuestSide.SHARED },
+      { allocatedSeats: 4, side: GuestSide.VENDOR },
+      { allocatedSeats: null, side: GuestSide.PARTNER_B },
+    ]),
+  ).toBe(3);
 });
 
 test("fills WhatsApp merge fields", () => {

@@ -3,10 +3,12 @@ import { expect, test } from "vitest";
 import {
   addListTag,
   classifyImportMatch,
+  inviteSideFromContext,
   LIST_TAG,
   listOwnerMatches,
   parseListOwner,
   parseNickname,
+  personListOwner,
   setListTag,
   sideFromListTags,
 } from "@/lib/contacts/import-label";
@@ -40,13 +42,48 @@ test("parseListOwner and listOwnerMatches", () => {
   expect(listOwnerMatches([LIST_TAG.PARTNER_A], "partner_a")).toBe(true);
   expect(listOwnerMatches([LIST_TAG.PARTNER_A], "partner_b")).toBe(false);
   expect(listOwnerMatches([], "all")).toBe(true);
+  expect(listOwnerMatches([LIST_TAG.PARTNER_A], "all")).toBe(true);
+  expect(listOwnerMatches([], "all", null, "leftover")).toBe(true);
+  expect(
+    listOwnerMatches([LIST_TAG.PARTNER_A], "all", null, "leftover"),
+  ).toBe(false);
+  expect(
+    listOwnerMatches([], "all", GuestSide.PARTNER_A, "leftover"),
+  ).toBe(false);
   expect(listOwnerMatches([], "partner_a")).toBe(false);
   expect(
     listOwnerMatches(
       [LIST_TAG.PARTNER_A, LIST_TAG.PARTNER_B, LIST_TAG.OVERLAP],
       "partner_b",
     ),
+  ).toBe(false);
+  expect(
+    listOwnerMatches(
+      [LIST_TAG.PARTNER_A, LIST_TAG.PARTNER_B, LIST_TAG.OVERLAP],
+      "shared",
+    ),
   ).toBe(true);
+});
+
+test("personListOwner treats dual lists as Both unless one partner claimed them", () => {
+  const overlap = [LIST_TAG.PARTNER_A, LIST_TAG.PARTNER_B, LIST_TAG.OVERLAP];
+  expect(personListOwner(overlap, GuestSide.PARTNER_A)).toBe("shared");
+  expect(personListOwner([LIST_TAG.PARTNER_A], GuestSide.PARTNER_A)).toBe(
+    "partner_a",
+  );
+  expect(personListOwner([LIST_TAG.SHARED], GuestSide.SHARED)).toBe("shared");
+  expect(personListOwner([], GuestSide.PARTNER_B)).toBe("partner_b");
+});
+
+test("inviteSideFromContext follows the active list, else overlap is Both", () => {
+  const overlap = [LIST_TAG.PARTNER_A, LIST_TAG.PARTNER_B, LIST_TAG.OVERLAP];
+  expect(inviteSideFromContext("partner_a", overlap)).toBe(GuestSide.PARTNER_A);
+  expect(inviteSideFromContext("partner_b", overlap)).toBe(GuestSide.PARTNER_B);
+  expect(inviteSideFromContext("shared", overlap)).toBe(GuestSide.SHARED);
+  expect(inviteSideFromContext("all", overlap)).toBe(GuestSide.SHARED);
+  expect(inviteSideFromContext("all", [LIST_TAG.PARTNER_A])).toBe(
+    GuestSide.PARTNER_A,
+  );
 });
 
 test("classifyImportMatch splits same-list skip from other-list merge", () => {
