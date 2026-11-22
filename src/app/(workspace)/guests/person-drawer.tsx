@@ -3,14 +3,19 @@
 import { RsvpStatus } from "@prisma/client";
 import { useId, useState } from "react";
 import {
+  addSeatToGroupAction,
   excludeContactAction,
   excludeGuestAction,
+  joinPeopleAction,
   markRsvpSentAction,
   sendWhatsAppAction,
+  setGroupPrimaryAction,
   setPersonPipelineAction,
   triageContactAction,
+  ungroupPeopleAction,
   updatePersonDetailsAction,
 } from "@/app/(workspace)/guests/actions";
+import { AddToGroupForm } from "@/app/(workspace)/guests/add-to-group-form";
 import type { PersonRow } from "@/app/(workspace)/guests/types";
 import { Sheet } from "@/components/sheet";
 import { Badge } from "@/components/ui/badge";
@@ -45,8 +50,18 @@ function rsvpBadgeVariant(
   }
 }
 
+function personHasPhone(row: PersonRow): boolean {
+  return Boolean(row.phonesE164[0] ?? row.phonesOriginal[0]);
+}
+
+function groupOptionLabel(row: PersonRow): string {
+  const phone = row.phonesE164[0] ?? row.phonesOriginal[0];
+  return phone ? `${row.displayName} · ${phone}` : row.displayName;
+}
+
 export function PersonDrawer({
   person,
+  people,
   listOwner,
   whatsappTemplate,
   whatsappConfigured,
@@ -54,6 +69,7 @@ export function PersonDrawer({
   onAssigned,
 }: {
   person: PersonRow;
+  people: PersonRow[];
   listOwner: ListOwnerFilter;
   whatsappTemplate: string;
   whatsappConfigured: boolean;
@@ -64,6 +80,7 @@ export function PersonDrawer({
   const nameId = useId();
   const seatsId = useId();
   const phoneId = useId();
+  const groupId = useId();
   const initialPhone =
     person.phonesE164[0] ?? person.phonesOriginal[0] ?? "";
   const [displayName, setDisplayName] = useState(person.displayName);
@@ -79,6 +96,7 @@ export function PersonDrawer({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<"link" | "whatsapp" | null>(null);
+  const [addingToGroup, setAddingToGroup] = useState(false);
   const dirty =
     displayName.trim() !== savedName.trim() ||
     phone.trim() !== savedPhone.trim() ||
@@ -267,6 +285,107 @@ export function PersonDrawer({
     }
   }
 
+  const groupMembers = person.householdId
+    ? people.filter(
+        (row) => row.householdId === person.householdId && row.id !== person.id,
+      )
+    : [];
+  const groupChoices = people
+    .filter((row) => {
+      if (!row.guestId || row.id === person.id) {
+        return false;
+      }
+      if (person.householdId && row.householdId === person.householdId) {
+        return false;
+      }
+      return true;
+    })
+    .slice()
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+
+  async function joinWith(otherGuestId: string) {
+    if (!person.guestId || busy) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const result = await joinPeopleAction({
+        guestId: person.guestId,
+        otherGuestId,
+      });
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+      const other = people.find((row) => row.guestId === otherGuestId);
+      onAssigned(
+        `Grouped ${person.displayName} with ${other?.displayName ?? "this person"}`,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function leaveGroup() {
+    if (!person.guestId || busy) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const result = await ungroupPeopleAction({ ids: [person.guestId] });
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+      onAssigned(`${person.displayName} left the group`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addSeat() {
+    if (!person.householdId || busy) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const result = await addSeatToGroupAction({
+        householdId: person.householdId,
+      });
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+      onAssigned("Added a seat");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setMain(guestId: string) {
+    if (!person.householdId || busy) {
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const result = await setGroupPrimaryAction({
+        householdId: person.householdId,
+        guestId,
+      });
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
+      onAssigned("Updated the main number");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveDetails() {
     if (busy) {
       return;
@@ -373,6 +492,108 @@ export function PersonDrawer({
         >
           Save Changes
         </Button>
+        {person.guestId ? (
+          <div>
+            <Label htmlFor={groupId}>Group with</Label>
+            <select
+              id={groupId}
+              className="mt-2 flex h-11 w-full rounded-md border border-input bg-surface px-3 py-2 text-base text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide disabled:cursor-not-allowed disabled:opacity-50"
+              defaultValue=""
+              disabled={busy || groupChoices.length === 0}
+              onChange={(event) => {
+                const otherGuestId = event.target.value;
+                event.target.value = "";
+                if (otherGuestId) {
+                  void joinWith(otherGuestId);
+                }
+              }}
+            >
+              <option value="">
+                {groupChoices.length === 0
+                  ? "No one else on Invite"
+                  : "Choose a person"}
+              </option>
+              {groupChoices.map((row) => (
+                <option key={row.id} value={row.guestId ?? row.id}>
+                  {groupOptionLabel(row)}
+                </option>
+              ))}
+            </select>
+            {person.householdId ? (
+              <div className="mt-3 space-y-3">
+                <p className="text-sm text-ink-muted">
+                  {person.householdName ?? "Group"}
+                  {person.householdSeats
+                    ? ` · ${person.householdSeats} ${person.householdSeats === 1 ? "seat" : "seats"}`
+                    : ""}
+                  {groupMembers.length > 0
+                    ? ` · ${groupMembers.map((row) => row.displayName).join(", ")}`
+                    : ""}
+                </p>
+                {personHasPhone(person) ||
+                groupMembers.some(personHasPhone) ? (
+                  <div className="flex flex-wrap gap-2">
+                    {[person, ...groupMembers]
+                      .filter(personHasPhone)
+                      .map((row) => {
+                        const pressed =
+                          Boolean(row.guestId) &&
+                          row.guestId === person.householdPrimaryGuestId;
+                        return (
+                          <Button
+                            key={row.id}
+                            type="button"
+                            size="sm"
+                            variant={pressed ? "default" : "outline"}
+                            aria-pressed={pressed}
+                            disabled={busy || !row.guestId}
+                            onClick={() =>
+                              row.guestId ? void setMain(row.guestId) : undefined
+                            }
+                          >
+                            Main {row.displayName}
+                          </Button>
+                        );
+                      })}
+                  </div>
+                ) : null}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void addSeat()}
+                  >
+                    + Seat
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setAddingToGroup(true)}
+                  >
+                    Add person
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void leaveGroup()}
+                  >
+                    Leave group
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-ink-muted">
+                Pick someone on Invite to sit them together.
+              </p>
+            )}
+          </div>
+        ) : null}
       </div>
       <dl className="mt-8 space-y-5 text-[15px] leading-6">
         <div>
@@ -506,6 +727,17 @@ export function PersonDrawer({
         <p className="mt-4 text-sm text-danger" role="alert">
           {error}
         </p>
+      ) : null}
+      {addingToGroup && person.householdId ? (
+        <AddToGroupForm
+          householdId={person.householdId}
+          householdName={person.householdName ?? "group"}
+          onClose={() => setAddingToGroup(false)}
+          onAdded={(message) => {
+            setAddingToGroup(false);
+            onAssigned(message);
+          }}
+        />
       ) : null}
       <p className="mt-auto pt-8 text-sm text-ink-muted">
         {displayPhone({

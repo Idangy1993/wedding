@@ -146,9 +146,60 @@ async function syncHousehold(
   });
 }
 
+export async function joinGuestToGuest(
+  db: PrismaClient,
+  input: { weddingId: string; guestId: string; otherGuestId: string },
+) {
+  if (input.guestId === input.otherGuestId) {
+    throw new Error("Pick someone else to group with.");
+  }
+  const pair = await loadGuests(db, input.weddingId, [
+    input.guestId,
+    input.otherGuestId,
+  ]);
+  if (pair.length !== 2) {
+    throw new Error("Those people are not on this wedding.");
+  }
+  const current = pair.find((guest) => guest.id === input.guestId);
+  const other = pair.find((guest) => guest.id === input.otherGuestId);
+  if (!current || !other) {
+    throw new Error("Those people are not on this wedding.");
+  }
+  const householdIds = [
+    ...new Set(
+      [current.householdId, other.householdId].filter(
+        (id): id is string => Boolean(id),
+      ),
+    ),
+  ];
+  const members =
+    householdIds.length > 0
+      ? await db.guest.findMany({
+          where: { weddingId: input.weddingId, householdId: { in: householdIds } },
+          select: { id: true },
+        })
+      : [];
+  const guestIds = [
+    ...new Set([
+      input.guestId,
+      input.otherGuestId,
+      ...members.map((member) => member.id),
+    ]),
+  ];
+  return groupGuests(db, {
+    weddingId: input.weddingId,
+    guestIds,
+    preferredHouseholdId: other.householdId ?? current.householdId,
+  });
+}
+
 export async function groupGuests(
   db: PrismaClient,
-  input: { weddingId: string; guestIds: string[] },
+  input: {
+    weddingId: string;
+    guestIds: string[];
+    preferredHouseholdId?: string | null;
+  },
 ) {
   const uniqueIds = [...new Set(input.guestIds)];
   if (uniqueIds.length < 2) {
@@ -203,7 +254,12 @@ export async function groupGuests(
   const fullHouseholds = households.filter((household) =>
     household.guests.every((guest) => uniqueIds.includes(guest.id)),
   );
+  const preferred = input.preferredHouseholdId
+    ? (households.find((household) => household.id === input.preferredHouseholdId) ??
+      null)
+    : null;
   const target =
+    preferred ??
     fullHouseholds.slice().sort((a, b) => b.guests.length - a.guests.length)[0] ??
     households
       .slice()

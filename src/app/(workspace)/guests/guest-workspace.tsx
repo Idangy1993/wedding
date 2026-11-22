@@ -22,13 +22,8 @@ import {
   triageContactAction,
   bulkTriageAction,
   undoPeopleAction,
-  groupPeopleAction,
-  ungroupPeopleAction,
-  addSeatToGroupAction,
-  setGroupPrimaryAction,
 } from "@/app/(workspace)/guests/actions";
 import { AddContactForm } from "@/app/(workspace)/guests/add-contact-form";
-import { AddToGroupForm } from "@/app/(workspace)/guests/add-to-group-form";
 import { PersonDrawer } from "@/app/(workspace)/guests/person-drawer";
 import { SendWhatsAppSheet } from "@/app/(workspace)/guests/send-whatsapp";
 import {
@@ -291,7 +286,7 @@ function rsvpChipClass(status: RsvpStatus): string {
   }
 }
 
-const ROW_HEIGHT = 168;
+const ROW_HEIGHT = 128;
 const OVERSCAN = 10;
 const VIRTUALIZE_AFTER = 50;
 const SSR_VIEWPORT_HEIGHT = 800;
@@ -460,10 +455,6 @@ export function GuestWorkspace({
     Record<string, PipelineStatus>
   >({});
   const [addingContact, setAddingContact] = useState(false);
-  const [addingToGroup, setAddingToGroup] = useState<{
-    householdId: string;
-    householdName: string;
-  } | null>(null);
   const [sendingWhatsApp, setSendingWhatsApp] = useState(false);
   const isMobile = useIsMobile();
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -490,26 +481,6 @@ export function GuestWorkspace({
     null;
   const isUnassigned = sideFilter === "unassigned";
   const showBulk = rows.length > 0;
-  const selectedPeople = rows.filter((row) => selectedIds.includes(row.id));
-  const selectedGuestCount = selectedPeople.filter((row) => row.guestId).length;
-  const canGroup =
-    sideFilter === "invite" &&
-    selectedGuestCount >= 2 &&
-    selectedGuestCount === selectedPeople.length;
-  const canUngroup =
-    sideFilter === "invite" &&
-    selectedPeople.some((row) => Boolean(row.householdId));
-  const selectedHouseholdIds = [
-    ...new Set(
-      selectedPeople
-        .map((row) => row.householdId)
-        .filter((id): id is string => Boolean(id)),
-    ),
-  ];
-  const selectedGroup =
-    sideFilter === "invite" && selectedHouseholdIds.length === 1
-      ? rows.find((row) => row.householdId === selectedHouseholdIds[0]) ?? null
-      : null;
   const allSelected =
     rows.length > 0 && rows.every((row) => selectedIds.includes(row.id));
 
@@ -981,71 +952,6 @@ export function GuestWorkspace({
     );
   }
 
-  async function runGroup() {
-    const selected = rows.filter((row) => selectedIds.includes(row.id));
-    const guestIds = selected
-      .map((row) => row.guestId)
-      .filter((id): id is string => Boolean(id));
-    if (guestIds.length < 2) {
-      setStatusMessage("Select at least two people to group.");
-      return;
-    }
-    const result = await groupPeopleAction({ ids: guestIds });
-    if (!result.ok) {
-      setStatusMessage(result.message);
-      return;
-    }
-    setSelectedIds([]);
-    setStatusMessage(`Grouped ${guestIds.length} people`);
-    router.refresh();
-  }
-
-  async function runUngroup() {
-    const selected = rows.filter((row) => selectedIds.includes(row.id));
-    const guestIds = selected
-      .filter((row) => row.householdId && row.guestId)
-      .map((row) => row.guestId)
-      .filter((id): id is string => Boolean(id));
-    if (guestIds.length === 0) {
-      setStatusMessage("Select people in a group first.");
-      return;
-    }
-    const result = await ungroupPeopleAction({ ids: guestIds });
-    if (!result.ok) {
-      setStatusMessage(result.message);
-      return;
-    }
-    setSelectedIds([]);
-    setStatusMessage("Ungrouped");
-    router.refresh();
-  }
-
-  async function runAddSeat(householdId: string) {
-    const result = await addSeatToGroupAction({ householdId });
-    if (!result.ok) {
-      setStatusMessage(result.message);
-      return;
-    }
-    setStatusMessage("Added a seat");
-    router.refresh();
-  }
-
-  async function runSetPrimary(person: PersonRow) {
-    if (!person.householdId || !person.guestId) {
-      return;
-    }
-    const result = await setGroupPrimaryAction({
-      householdId: person.householdId,
-      guestId: person.guestId,
-    });
-    if (!result.ok) {
-      setStatusMessage(result.message);
-      return;
-    }
-    setStatusMessage(`${person.displayName} is the main number`);
-    router.refresh();
-  }
-
   function tagsOf(person: PersonRow): string[] {
     return tagOverrides[person.id] ?? person.heuristicTags;
   }
@@ -1430,45 +1336,6 @@ export function GuestWorkspace({
             >
               Both
             </Button>
-            {canGroup ? (
-              <Button size="sm" onClick={() => void runGroup()}>
-                Group
-              </Button>
-            ) : null}
-            {canUngroup ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void runUngroup()}
-              >
-                Ungroup
-              </Button>
-            ) : null}
-            {selectedGroup?.householdId ? (
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setAddingToGroup({
-                      householdId: selectedGroup.householdId as string,
-                      householdName: selectedGroup.householdName ?? "group",
-                    })
-                  }
-                >
-                  Add person
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    void runAddSeat(selectedGroup.householdId as string)
-                  }
-                >
-                  + Seat
-                </Button>
-              </>
-            ) : null}
           </div>
         </div>
       ) : null}
@@ -1556,9 +1423,6 @@ export function GuestWorkspace({
               groupMembers.find(
                 (row) => row.guestId === person.householdPrimaryGuestId,
               ) ?? groupMembers.find(personHasPhone);
-            const isPrimary =
-              Boolean(person.guestId) &&
-              person.guestId === person.householdPrimaryGuestId;
             const groupSeats =
               person.householdSeats ??
               groupMembers.reduce(
@@ -1679,59 +1543,6 @@ export function GuestWorkspace({
                         disabled={busy}
                         onToggleTag={(tag) => void onToggleTag(person, tag)}
                       />
-                      {sideFilter === "invite" && person.householdId ? (
-                        <div
-                          className="flex flex-wrap items-center gap-1"
-                          draggable={false}
-                          onPointerDown={(event) => event.stopPropagation()}
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          {groupFirst ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                className="inline-flex h-11 min-h-11 items-center rounded-md px-3 text-sm font-medium text-ink ring-1 ring-inset ring-rule hover:bg-secondary"
-                                onClick={() =>
-                                  setAddingToGroup({
-                                    householdId: person.householdId as string,
-                                    householdName:
-                                      person.householdName ?? "group",
-                                  })
-                                }
-                              >
-                                Add person
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                className="inline-flex h-11 min-h-11 items-center rounded-md px-3 text-sm font-medium text-ink ring-1 ring-inset ring-rule hover:bg-secondary"
-                                onClick={() =>
-                                  void runAddSeat(person.householdId as string)
-                                }
-                              >
-                                + Seat
-                              </button>
-                            </>
-                          ) : null}
-                          {personHasPhone(person) ? (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              aria-pressed={isPrimary}
-                              className={cn(
-                                "inline-flex h-11 min-h-11 items-center rounded-md px-3 text-sm font-medium",
-                                isPrimary
-                                  ? "bg-ink text-canvas"
-                                  : "text-ink ring-1 ring-inset ring-rule hover:bg-secondary",
-                              )}
-                              onClick={() => void runSetPrimary(person)}
-                            >
-                              Main
-                            </button>
-                          ) : null}
-                        </div>
-                      ) : null}
                     </div>
                   </div>
                   <div className="hidden shrink-0 md:block">
@@ -1769,17 +1580,6 @@ export function GuestWorkspace({
           onClose={() => setAddingContact(false)}
           onCreated={onContactCreated}
         />
-      ) : addingToGroup ? (
-        <AddToGroupForm
-          householdId={addingToGroup.householdId}
-          householdName={addingToGroup.householdName}
-          onClose={() => setAddingToGroup(null)}
-          onAdded={(message) => {
-            setStatusMessage(message);
-            setAddingToGroup(null);
-            router.refresh();
-          }}
-        />
       ) : sendingWhatsApp ? (
         <SendWhatsAppSheet
           rows={rows}
@@ -1796,6 +1596,7 @@ export function GuestWorkspace({
         <PersonDrawer
           key={drawerPerson.id}
           person={drawerPerson}
+          people={people}
           listOwner={listOwner}
           whatsappTemplate={whatsappTemplate}
           whatsappConfigured={whatsappConfigured}
