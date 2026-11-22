@@ -289,8 +289,8 @@ function rsvpChipClass(status: RsvpStatus): string {
   }
 }
 
-const REVIEW_ROW_HEIGHT = 128;
-const GUEST_ROW_HEIGHT = 176;
+const REVIEW_ROW_HEIGHT = 88;
+const GUEST_ROW_HEIGHT = 88;
 const OVERSCAN = 10;
 const VIRTUALIZE_AFTER = 50;
 const SSR_VIEWPORT_HEIGHT = 800;
@@ -1451,10 +1451,10 @@ export function GuestWorkspace({
           ) : null}
         </div>
       ) : (
-        <ul className="mt-8 overscroll-x-none border-t border-rule pb-8 [overflow-anchor:none]">
+        <ul className="mt-6 max-w-3xl overscroll-x-none border-t border-rule pb-8 [overflow-anchor:none]">
           {showBulk ? (
-            <li className="flex min-h-11 items-center gap-1 border-b border-rule py-2 pe-2">
-              <label className="flex size-11 shrink-0 items-center justify-center">
+            <li className="flex min-h-8 items-center gap-1 border-b border-rule py-1.5 pe-2">
+              <label className="flex size-8 shrink-0 items-center justify-center">
                 <input
                   type="checkbox"
                   className="size-4 accent-ink"
@@ -1512,6 +1512,26 @@ export function GuestWorkspace({
             const mainPhone = primaryMember
               ? displayPhone(primaryMember)
               : "";
+            const rowMeta = groupFirst
+              ? [
+                  person.householdName ?? "Group",
+                  showGroupControls ? "" : seatsPhrase(groupSeats),
+                  mainPhone,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : person.householdId
+                ? displayPhone(person)
+                : [
+                    displayPhone(person),
+                    showGroupControls
+                      ? ""
+                      : person.allocatedSeats
+                        ? seatsPhrase(person.allocatedSeats)
+                        : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
             return (
               <li
                 key={person.id}
@@ -1532,7 +1552,7 @@ export function GuestWorkspace({
                   draggable={!isMobile}
                   onDragStart={(event) => onDragStart(event, person)}
                   className={cn(
-                    "relative flex min-h-12 w-full items-center gap-1 border-b border-rule py-3 pe-2 md:gap-3",
+                    "relative flex min-h-0 w-full items-center gap-2 border-b border-rule py-1.5 pe-2",
                     swipeEnabled && "pe-8",
                     personRowToneClass(pipeline),
                     groupFollows && "border-s-2 border-s-oxide/40 ps-2",
@@ -1549,7 +1569,7 @@ export function GuestWorkspace({
                   ) : null}
                   {showBulk ? (
                     <label
-                      className="flex size-11 shrink-0 items-center justify-center"
+                      className="flex size-8 shrink-0 items-center justify-center"
                     >
                       <input
                         type="checkbox"
@@ -1572,37 +1592,16 @@ export function GuestWorkspace({
                       type="button"
                       onClick={() => openDrawer(person.id)}
                       onFocus={() => setCursorId(person.id)}
-                      className="min-w-0 text-start"
+                      className="min-w-0 truncate text-start text-sm font-semibold text-ink"
                     >
-                      <p className="truncate text-[15px] font-semibold text-ink">
-                        {person.displayName}
-                      </p>
-                      <p className="truncate text-sm tabular-nums text-ink-muted">
-                        {groupFirst
-                          ? [
-                              person.householdName ?? "Group",
-                              showGroupControls
-                                ? ""
-                                : seatsPhrase(groupSeats),
-                              mainPhone,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")
-                          : person.householdId
-                            ? displayPhone(person)
-                            : [
-                                displayPhone(person),
-                                showGroupControls
-                                  ? ""
-                                  : person.allocatedSeats
-                                    ? seatsPhrase(person.allocatedSeats)
-                                    : "",
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                      </p>
+                      {person.displayName}
                     </button>
-                    <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
+                    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1">
+                      {rowMeta ? (
+                        <span className="truncate text-xs tabular-nums text-ink-muted">
+                          {rowMeta}
+                        </span>
+                      ) : null}
                       {person.rsvpStatus &&
                       (pipeline === PipelineStatus.INVITE ||
                         pipeline === PipelineStatus.MAYBE) ? (
@@ -1628,25 +1627,8 @@ export function GuestWorkspace({
                         onToggleTag={(tag) => void onToggleTag(person, tag)}
                       />
                     </div>
-                    {showGroupControls ? (
-                      <div className="mt-1.5 md:hidden">
-                        <PersonRowGroupControls
-                          person={person}
-                          people={people}
-                          seats={displayedSeats}
-                          minSeats={minSeats}
-                          disabled={busy}
-                          onJoin={(otherGuestId) =>
-                            void joinPerson(person, otherGuestId)
-                          }
-                          onSeats={(allocatedSeats) =>
-                            void setSeats(person, allocatedSeats)
-                          }
-                        />
-                      </div>
-                    ) : null}
                   </div>
-                  <div className="hidden shrink-0 md:flex md:items-center md:gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1">
                     {showGroupControls ? (
                       <PersonRowGroupControls
                         person={person}
@@ -1662,12 +1644,14 @@ export function GuestWorkspace({
                         }
                       />
                     ) : null}
-                    <PersonInviteToggles
-                      pipeline={pipeline}
-                      disabled={busy}
-                      onSetPipeline={(next) => void onSetPipeline(person, next)}
-                      onExclude={() => void exclude(person)}
-                    />
+                    <div className="hidden md:block">
+                      <PersonInviteToggles
+                        pipeline={pipeline}
+                        disabled={busy}
+                        onSetPipeline={(next) => void onSetPipeline(person, next)}
+                        onExclude={() => void exclude(person)}
+                      />
+                    </div>
                   </div>
                 </div>
               </SwipeRow>

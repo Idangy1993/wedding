@@ -17,7 +17,7 @@ const TAG_CHIP_SIZE =
   "inline-flex h-6 min-h-6 items-center rounded-full px-2 text-[11px] font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
 
 const STATUS_CHIP =
-  "inline-flex h-11 min-h-11 items-center rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
+  "inline-flex h-8 min-h-8 items-center rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
 
 export function PersonListBadge({
   tags,
@@ -111,7 +111,7 @@ export function PersonInviteToggles({
 }) {
   return (
     <div
-      className="flex shrink-0 flex-nowrap items-center gap-1.5"
+      className="flex shrink-0 flex-nowrap items-center gap-1"
       aria-label="Invite status"
       draggable={false}
       onPointerDown={(event) => event.stopPropagation()}
@@ -222,7 +222,7 @@ export function PersonRowGroupControls({
 
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-1.5"
+      className="flex shrink-0 items-center gap-1"
       draggable={false}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
@@ -239,7 +239,7 @@ export function PersonRowGroupControls({
         disabled={disabled}
         value={seatsText}
         aria-label={`Seats for ${person.displayName}`}
-        className="h-11 w-14 min-h-11 rounded-md border border-input bg-surface px-1 text-center text-sm tabular-nums text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide disabled:cursor-not-allowed disabled:opacity-50"
+        className="h-8 w-10 min-h-8 rounded-md border border-input bg-surface px-1 text-center text-xs tabular-nums text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide disabled:cursor-not-allowed disabled:opacity-50"
         onChange={(event) => setSeatsText(event.target.value)}
         onBlur={() => commitSeats()}
         onKeyDown={(event) => {
@@ -256,7 +256,7 @@ export function PersonRowGroupControls({
         disabled={disabled || choices.length === 0}
         defaultValue=""
         aria-label={`Group ${person.displayName} with`}
-        className="h-11 min-h-11 min-w-0 flex-1 rounded-md border border-input bg-surface px-2 text-sm text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide disabled:cursor-not-allowed disabled:opacity-50 md:w-44 md:flex-none"
+        className="h-8 w-[7.25rem] min-h-8 rounded-md border border-input bg-surface px-1.5 text-xs text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oxide disabled:cursor-not-allowed disabled:opacity-50"
         onChange={(event) => {
           const otherGuestId = event.target.value;
           event.target.value = "";
