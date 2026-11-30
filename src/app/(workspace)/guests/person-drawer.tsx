@@ -67,6 +67,7 @@ export function PersonDrawer({
   whatsappConfigured,
   onClose,
   onAssigned,
+  onKeepScroll,
 }: {
   person: PersonRow;
   people: PersonRow[];
@@ -75,6 +76,7 @@ export function PersonDrawer({
   whatsappConfigured: boolean;
   onClose: () => void;
   onAssigned: (message: string) => void;
+  onKeepScroll?: () => () => void;
 }) {
   const titleId = useId();
   const nameId = useId();
@@ -307,6 +309,7 @@ export function PersonDrawer({
     if (!person.guestId || busy) {
       return;
     }
+    const releaseScroll = onKeepScroll?.() ?? (() => {});
     setBusy(true);
     setError("");
     try {
@@ -315,6 +318,7 @@ export function PersonDrawer({
         otherGuestId,
       });
       if (!result.ok) {
+        releaseScroll();
         setError(result.message);
         return;
       }
@@ -331,11 +335,13 @@ export function PersonDrawer({
     if (!person.guestId || busy) {
       return;
     }
+    const releaseScroll = onKeepScroll?.() ?? (() => {});
     setBusy(true);
     setError("");
     try {
       const result = await ungroupPeopleAction({ ids: [person.guestId] });
       if (!result.ok) {
+        releaseScroll();
         setError(result.message);
         return;
       }
@@ -349,6 +355,7 @@ export function PersonDrawer({
     if (!person.householdId || busy) {
       return;
     }
+    const releaseScroll = onKeepScroll?.() ?? (() => {});
     setBusy(true);
     setError("");
     try {
@@ -356,6 +363,7 @@ export function PersonDrawer({
         householdId: person.householdId,
       });
       if (!result.ok) {
+        releaseScroll();
         setError(result.message);
         return;
       }
@@ -369,6 +377,7 @@ export function PersonDrawer({
     if (!person.householdId || busy) {
       return;
     }
+    const releaseScroll = onKeepScroll?.() ?? (() => {});
     setBusy(true);
     setError("");
     try {
@@ -377,6 +386,7 @@ export function PersonDrawer({
         guestId,
       });
       if (!result.ok) {
+        releaseScroll();
         setError(result.message);
         return;
       }
@@ -399,6 +409,7 @@ export function PersonDrawer({
         return;
       }
     }
+    const releaseScroll = onKeepScroll?.() ?? (() => {});
     setBusy(true);
     setError("");
     try {
@@ -410,6 +421,7 @@ export function PersonDrawer({
         phone,
       });
       if (!result.ok) {
+        releaseScroll();
         setError(result.message);
         return;
       }

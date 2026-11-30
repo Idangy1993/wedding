@@ -203,6 +203,16 @@ function seatsPhrase(n: number): string {
   return `${n} ${n === 1 ? "seat" : "seats"}`;
 }
 
+function groupFrameShadow(first: boolean, last: boolean): string {
+  if (first) {
+    return "shadow-[inset_0_1px_0_rgb(225_29_90/0.35),inset_1px_0_0_rgb(225_29_90/0.35),inset_-1px_0_0_rgb(225_29_90/0.35)]";
+  }
+  if (last) {
+    return "shadow-[inset_0_-1px_0_rgb(225_29_90/0.35),inset_1px_0_0_rgb(225_29_90/0.35),inset_-1px_0_0_rgb(225_29_90/0.35)]";
+  }
+  return "shadow-[inset_1px_0_0_rgb(225_29_90/0.35),inset_-1px_0_0_rgb(225_29_90/0.35)]";
+}
+
 function personHasPhone(person: PersonRow): boolean {
   return Boolean(person.phonesE164[0] ?? person.phonesOriginal[0]);
 }
@@ -297,6 +307,54 @@ const SSR_VIEWPORT_HEIGHT = 800;
 
 let peopleScrollY = 0;
 let peopleListTop = 0;
+// Server actions that revalidate this page scroll to the top. Hold the
+// position until the refreshed list arrives.
+let scrollHoldY: number | null = null;
+let scrollHoldToken = 0;
+
+function holdPageScroll(): number {
+  const y = readScrollY();
+  scrollHoldY = y;
+  peopleScrollY = y;
+  const token = ++scrollHoldToken;
+  window.setTimeout(() => {
+    if (scrollHoldToken === token) {
+      scrollHoldY = null;
+    }
+  }, 2500);
+  return token;
+}
+
+function pinHeldScroll() {
+  if (scrollHoldY == null) {
+    return;
+  }
+  const max = Math.max(
+    0,
+    document.documentElement.scrollHeight - window.innerHeight,
+  );
+  const target = Math.min(scrollHoldY, max);
+  if (Math.abs(readScrollY() - target) <= 1) {
+    scrollHoldY = target;
+    return;
+  }
+  window.scrollTo(0, target);
+}
+
+function releasePageScroll(token: number) {
+  if (scrollHoldToken !== token) {
+    return;
+  }
+  pinHeldScroll();
+  scrollHoldY = null;
+}
+
+function blurActiveField() {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active !== document.body) {
+    active.blur();
+  }
+}
 
 function readScrollY(): number {
   if (typeof window === "undefined") {
@@ -354,7 +412,7 @@ function useWindowVirtualSlice(
     if (origin && peopleListTop === 0) {
       peopleListTop = origin.getBoundingClientRect().top + readScrollY();
     }
-    const y = peopleScrollY || readScrollY();
+    const y = scrollHoldY ?? (peopleScrollY || readScrollY());
     const next = sliceFromScroll(
       count,
       y,
@@ -365,9 +423,10 @@ function useWindowVirtualSlice(
     setSlice((prev) =>
       prev.start === next.start && prev.end === next.end ? prev : next,
     );
-    if (peopleScrollY > 0 && Math.abs(readScrollY() - peopleScrollY) > 1) {
-      window.scrollTo(0, peopleScrollY);
-      requestAnimationFrame(() => window.scrollTo(0, peopleScrollY));
+    const restoreY = scrollHoldY ?? peopleScrollY;
+    if (restoreY > 0 && Math.abs(readScrollY() - restoreY) > 1) {
+      window.scrollTo(0, restoreY);
+      requestAnimationFrame(() => window.scrollTo(0, restoreY));
     }
   }, [count, enabled, listKey, rowHeight]);
 
@@ -377,8 +436,13 @@ function useWindowVirtualSlice(
     }
 
     function update() {
-      const y = readScrollY();
-      peopleScrollY = y;
+      if (scrollHoldY != null) {
+        pinHeldScroll();
+      }
+      const y = scrollHoldY ?? readScrollY();
+      if (scrollHoldY == null) {
+        peopleScrollY = y;
+      }
       const origin = originRef.current;
       if (origin && peopleListTop === 0) {
         peopleListTop = origin.getBoundingClientRect().top + y;
@@ -455,6 +519,7 @@ export function GuestWorkspace({
   const searchId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
   const pendingRef = useRef(false);
+  const scrollHoldTokenRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [searchValue, setSearchValue] = useState(() => searchDraft ?? query);
@@ -478,6 +543,24 @@ export function GuestWorkspace({
   const isMobile = useIsMobile();
   const prefersReducedMotion = usePrefersReducedMotion();
   const swipeEnabled = isMobile && !prefersReducedMotion;
+
+  useEffect(() => {
+    function onScroll() {
+      pinHeldScroll();
+    }
+    window.addEventListener("scroll", onScroll, { capture: true });
+    return () => window.removeEventListener("scroll", onScroll, { capture: true });
+  }, []);
+
+  useEffect(() => {
+    const token = scrollHoldTokenRef.current;
+    if (scrollHoldY == null || token === 0) {
+      return;
+    }
+    pinHeldScroll();
+    const timer = window.setTimeout(() => releasePageScroll(token), 500);
+    return () => window.clearTimeout(timer);
+  }, [people]);
 
   const rows = useMemo(() => {
     const needle = searchValue.trim();
@@ -1070,6 +1153,9 @@ export function GuestWorkspace({
     if (!person.guestId) {
       return;
     }
+    scrollHoldTokenRef.current = holdPageScroll();
+    blurActiveField();
+    pinHeldScroll();
     setBusy(true);
     try {
       const result = await joinPeopleAction({
@@ -1077,6 +1163,7 @@ export function GuestWorkspace({
         otherGuestId,
       });
       if (!result.ok) {
+        releasePageScroll(scrollHoldTokenRef.current);
         setStatusMessage(result.message);
         return;
       }
@@ -1094,6 +1181,9 @@ export function GuestWorkspace({
     if (!person.guestId) {
       return;
     }
+    scrollHoldTokenRef.current = holdPageScroll();
+    blurActiveField();
+    pinHeldScroll();
     setBusy(true);
     try {
       const result = await setPersonSeatsAction({
@@ -1101,6 +1191,7 @@ export function GuestWorkspace({
         allocatedSeats,
       });
       if (!result.ok) {
+        releasePageScroll(scrollHoldTokenRef.current);
         setStatusMessage(result.message);
         return;
       }
@@ -1486,8 +1577,10 @@ export function GuestWorkspace({
             const groupFirst =
               Boolean(person.householdId) &&
               groupMembers[0]?.id === person.id;
-            const groupFollows =
-              Boolean(person.householdId) && !groupFirst;
+            const groupLast =
+              groupMembers.length > 1 &&
+              groupMembers[groupMembers.length - 1]?.id === person.id;
+            const inGroup = groupMembers.length > 1;
             const primaryMember =
               groupMembers.find(
                 (row) => row.guestId === person.householdPrimaryGuestId,
@@ -1555,11 +1648,20 @@ export function GuestWorkspace({
                     "relative flex min-h-0 w-full items-center gap-2 border-b border-rule py-1.5 pe-2",
                     swipeEnabled && "pe-8",
                     personRowToneClass(pipeline),
-                    groupFollows && "border-s-2 border-s-oxide/40 ps-2",
-                    groupFirst && "border-s-2 border-s-oxide ps-2",
                     active ? "ring-1 ring-inset ring-ink/15" : "hover:brightness-[0.98]",
                   )}
                 >
+                  {inGroup ? (
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "pointer-events-none absolute inset-0",
+                        groupFrameShadow(groupFirst, groupLast),
+                        groupFirst && "rounded-t-md",
+                        groupLast && "rounded-b-md",
+                      )}
+                    />
+                  ) : null}
                   {swipeEnabled ? (
                     <PersonRowDismiss
                       name={person.displayName}
@@ -1701,6 +1803,12 @@ export function GuestWorkspace({
           whatsappTemplate={whatsappTemplate}
           whatsappConfigured={whatsappConfigured}
           onClose={closeDrawer}
+          onKeepScroll={() => {
+            const token = holdPageScroll();
+            scrollHoldTokenRef.current = token;
+            pinHeldScroll();
+            return () => releasePageScroll(token);
+          }}
           onAssigned={(message) => {
             setStatusMessage(message);
             router.refresh();
