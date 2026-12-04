@@ -1,16 +1,20 @@
-import { GuestSide, MessageChannel, PipelineStatus, Prisma } from "@prisma/client";
+import { GuestSide, ImportSource, MessageChannel, PipelineStatus, Prisma } from "@prisma/client";
 import { GuestWorkspace } from "@/app/(workspace)/guests/guest-workspace";
 import type {
   CountWithSeats,
+  NamedPeopleList,
   OwnerCounts,
   PersonRow,
 } from "@/app/(workspace)/guests/types";
 import { PageHeader } from "@/components/page-header";
 import { personDisplayName } from "@/lib/contacts/assemble";
 import {
+  isListTag,
   listOwnerMatches,
   listTagsForPerson,
+  parseImportId,
   parseListOwner,
+  personOnImport,
   sideFromListTags,
 } from "@/lib/contacts/import-label";
 import { prisma } from "@/lib/db";
@@ -348,35 +352,87 @@ export default async function GuestsPage({
   }
   people = people.filter((person) => matchesQuery(person, query));
 
+  const namedImportRows = await prisma.contactImport.findMany({
+    where: {
+      weddingId: wedding.id,
+      source: ImportSource.MANUAL,
+      NOT: { nickname: "" },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, nickname: true },
+  });
+  const namedIds = new Set(namedImportRows.map((row) => row.id));
+  const activeImportId = parseImportId(params.import);
+
+  function homeNamedList(person: PersonRow): boolean {
+    return (
+      person.importId !== null &&
+      namedIds.has(person.importId) &&
+      !person.heuristicTags.some((tag) => isListTag(tag))
+    );
+  }
+
+  function ownerSide(person: PersonRow): GuestSide | null {
+    return homeNamedList(person) ? null : person.side;
+  }
+
   const ownerTags = (person: PersonRow) =>
-    listTagsForPerson(person.heuristicTags, person.side);
+    homeNamedList(person)
+      ? person.heuristicTags
+      : listTagsForPerson(person.heuristicTags, person.side);
   const allMode = sideFilter === "unassigned" ? "leftover" : "union";
 
   const ownerCounts: OwnerCounts = {
     all: peopleAndSeats(
       people.filter((row) =>
-        listOwnerMatches(ownerTags(row), "all", row.side, allMode),
+        listOwnerMatches(ownerTags(row), "all", ownerSide(row), allMode),
       ),
     ),
     partnerA: peopleAndSeats(
       people.filter((row) =>
-        listOwnerMatches(ownerTags(row), "partner_a", row.side),
+        listOwnerMatches(ownerTags(row), "partner_a", ownerSide(row)),
       ),
     ),
     partnerB: peopleAndSeats(
       people.filter((row) =>
-        listOwnerMatches(ownerTags(row), "partner_b", row.side),
+        listOwnerMatches(ownerTags(row), "partner_b", ownerSide(row)),
       ),
     ),
     shared: peopleAndSeats(
       people.filter((row) =>
-        listOwnerMatches(ownerTags(row), "shared", row.side),
+        listOwnerMatches(ownerTags(row), "shared", ownerSide(row)),
       ),
     ),
   };
+  const namedLists: NamedPeopleList[] = namedImportRows.map((row) => ({
+    id: row.id,
+    nickname: row.nickname,
+    count: peopleAndSeats(
+      people.filter((person) =>
+        personOnImport(
+          {
+            importId: person.importId,
+            heuristicTags: person.heuristicTags,
+          },
+          row.id,
+        ),
+      ),
+    ),
+  }));
   people = people.filter((person) =>
-    listOwnerMatches(ownerTags(person), listOwner, person.side, allMode),
+    listOwnerMatches(ownerTags(person), listOwner, ownerSide(person), allMode),
   );
+  if (activeImportId) {
+    people = people.filter((person) =>
+      personOnImport(
+        {
+          importId: person.importId,
+          heuristicTags: person.heuristicTags,
+        },
+        activeImportId,
+      ),
+    );
+  }
   const rsvpCounts = countRsvpStatuses(people);
   if (sideFilter === "invite" && rsvpFilter !== "all") {
     people = people.filter((person) =>
@@ -413,6 +469,8 @@ export default async function GuestsPage({
         rsvpFilter={rsvpFilter}
         rsvpCounts={rsvpCounts}
         listOwner={listOwner}
+        namedLists={namedLists}
+        activeImportId={activeImportId}
         query={query}
         selectedId={selectedId}
         partnerAName={wedding.partnerAName}

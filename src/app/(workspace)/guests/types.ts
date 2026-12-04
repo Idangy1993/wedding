@@ -56,3 +56,9 @@ export type OwnerCounts = {
   partnerB: CountWithSeats;
   shared: CountWithSeats;
 };
+
+export type NamedPeopleList = {
+  id: string;
+  nickname: string;
+  count: CountWithSeats;
+};

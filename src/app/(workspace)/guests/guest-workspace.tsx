@@ -36,6 +36,7 @@ import {
   PersonTagCapsules,
 } from "@/app/(workspace)/guests/person-row-labels";
 import type {
+  NamedPeopleList,
   OwnerCounts,
   PeopleCounts,
   PersonRow,
@@ -47,7 +48,9 @@ import { Label } from "@/components/ui/label";
 import { useIsMobile, usePrefersReducedMotion } from "@/lib/media";
 import {
   inviteSideFromContext,
+  isListTag,
   listOwnerToQuery,
+  personOnImport,
   setListTag,
   toggleTag,
   type ListOwnerFilter,
@@ -152,6 +155,19 @@ function listHref(
   } else {
     params.delete("list");
   }
+  params.delete("import");
+  const qs = params.toString();
+  return qs ? `${pathname}?${qs}` : pathname;
+}
+
+function namedListHref(
+  pathname: string,
+  searchParams: URLSearchParams,
+  importId: string,
+): string {
+  const params = new URLSearchParams(searchParams.toString());
+  params.delete("list");
+  params.set("import", importId);
   const qs = params.toString();
   return qs ? `${pathname}?${qs}` : pathname;
 }
@@ -486,6 +502,8 @@ export function GuestWorkspace({
   rsvpFilter,
   rsvpCounts,
   listOwner,
+  namedLists,
+  activeImportId,
   query,
   selectedId,
   counts,
@@ -502,6 +520,8 @@ export function GuestWorkspace({
   rsvpFilter: RsvpFilter;
   rsvpCounts: RsvpCounts;
   listOwner: ListOwnerFilter;
+  namedLists: NamedPeopleList[];
+  activeImportId: string | null;
   query: string;
   selectedId: string | null;
   counts: PeopleCounts;
@@ -576,7 +596,7 @@ export function GuestWorkspace({
   const rowHeight = showRowGroup ? GUEST_ROW_HEIGHT : REVIEW_ROW_HEIGHT;
   const virtual = useWindowVirtualSlice(
     rows.length,
-    `${sideFilter}:${listOwner}:${rsvpFilter}:${query}`,
+    `${sideFilter}:${listOwner}:${activeImportId ?? ""}:${rsvpFilter}:${query}`,
     rowHeight,
   );
   const visibleRows = rows.slice(virtual.start, virtual.end);
@@ -943,8 +963,11 @@ export function GuestWorkspace({
     }
   }, [cursorId, rowHeight, rows, virtual.originRef, virtual.virtualized]);
 
-  const ownerLabel =
-    listOwner === "partner_a"
+  const activeNamed =
+    namedLists.find((list) => list.id === activeImportId) ?? null;
+  const ownerLabel = activeNamed
+    ? activeNamed.nickname
+    : listOwner === "partner_a"
       ? partnerAName
       : listOwner === "partner_b"
         ? partnerBName
@@ -1388,7 +1411,10 @@ export function GuestWorkspace({
             { id: "shared" as const, label: "Both", count: ownerCounts.shared },
           ]
         ).map((item) => {
-          const active = listOwner === item.id;
+          const active =
+            item.id === "all"
+              ? listOwner === "all" && !activeImportId
+              : listOwner === item.id && !activeImportId;
           return (
             <Link
               key={item.id}
@@ -1405,6 +1431,28 @@ export function GuestWorkspace({
               <PeopleSeatCount
                 people={item.count.people}
                 seats={showSeatCounts ? item.count.seats : undefined}
+              />
+            </Link>
+          );
+        })}
+        {namedLists.map((list) => {
+          const active = activeImportId === list.id;
+          return (
+            <Link
+              key={list.id}
+              href={namedListHref(pathname, searchParams, list.id)}
+              aria-pressed={active}
+              className={cn(
+                "inline-flex min-h-11 shrink-0 snap-start items-center gap-2 rounded-md px-3 text-sm transition-colors",
+                active
+                  ? "bg-ink text-canvas"
+                  : "bg-transparent text-ink-muted ring-1 ring-inset ring-rule hover:text-ink",
+              )}
+            >
+              {list.nickname}
+              <PeopleSeatCount
+                people={list.count.people}
+                seats={showSeatCounts ? list.count.seats : undefined}
               />
             </Link>
           );
@@ -1718,7 +1766,26 @@ export function GuestWorkspace({
                       ) : null}
                       <PersonListBadge
                         tags={tags}
-                        side={sideOf(person)}
+                        side={
+                          namedLists.some(
+                            (list) =>
+                              person.importId === list.id &&
+                              !tags.some((tag) => isListTag(tag)),
+                          )
+                            ? null
+                            : sideOf(person)
+                        }
+                        listName={
+                          namedLists.find((list) =>
+                            personOnImport(
+                              {
+                                importId: person.importId,
+                                heuristicTags: tags,
+                              },
+                              list.id,
+                            ),
+                          )?.nickname ?? null
+                        }
                         partnerAName={partnerAName}
                         partnerBName={partnerBName}
                       />

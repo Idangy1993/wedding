@@ -24,17 +24,20 @@ export function PersonListBadge({
   side,
   partnerAName,
   partnerBName,
+  listName = null,
 }: {
   tags: string[];
   side: GuestSide | null;
   partnerAName: string;
   partnerBName: string;
+  listName?: string | null;
 }) {
   const hasA = tags.includes(LIST_TAG.PARTNER_A);
   const hasB = tags.includes(LIST_TAG.PARTNER_B);
   const hasShared = tags.includes(LIST_TAG.SHARED);
   const overlap = hasA && hasB;
-  const label = overlap
+  const named = listName?.trim() || null;
+  const partnerLabel = overlap
     ? "Both lists"
     : hasA
       ? partnerAName
@@ -42,20 +45,32 @@ export function PersonListBadge({
         ? partnerBName
         : hasShared
           ? "Both"
-          : side
-            ? sideLabel(side, partnerAName, partnerBName)
-            : "No list";
+          : null;
+  const label =
+    partnerLabel ??
+    (side ? sideLabel(side, partnerAName, partnerBName) : null) ??
+    named ??
+    "No list";
+  const extra = named && named !== label ? named : null;
+  const marked = Boolean(partnerLabel || side || named);
   return (
-    <span
-      className={cn(
-        TAG_CHIP_SIZE,
-        overlap || hasA || hasB || hasShared || side
-          ? "bg-secondary text-ink"
-          : "bg-transparent text-ink-muted ring-1 ring-inset ring-rule",
-      )}
-    >
-      {label}
-    </span>
+    <>
+      <span
+        className={cn(
+          TAG_CHIP_SIZE,
+          marked
+            ? "bg-secondary text-ink"
+            : "bg-transparent text-ink-muted ring-1 ring-inset ring-rule",
+        )}
+      >
+        {label}
+      </span>
+      {extra ? (
+        <span className={cn(TAG_CHIP_SIZE, "bg-secondary text-ink")}>
+          {extra}
+        </span>
+      ) : null}
+    </>
   );
 }
 
