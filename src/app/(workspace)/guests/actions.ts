@@ -13,6 +13,7 @@ import {
   excludeContact,
   excludeGuest,
   setGuestPipeline,
+  addPeopleToNamedList,
   setPeopleListOwner,
   toggleContactTag,
   triageContact,
@@ -66,9 +67,11 @@ export async function createContactAction(input: {
   fullName: string;
   phone?: string;
   email?: string;
-  side: AssignableSide;
+  side?: AssignableSide;
+  importId?: string;
 }): Promise<PeopleActionResult> {
-  if (!isAssignableSide(input.side)) {
+  const importId = input.importId?.trim() || "";
+  if (!importId && (!input.side || !isAssignableSide(input.side))) {
     return { ok: false, message: "Pick who this person belongs with." };
   }
   try {
@@ -79,6 +82,7 @@ export async function createContactAction(input: {
       phone: input.phone,
       email: input.email,
       side: input.side,
+      importId: importId || undefined,
     });
     revalidatePeopleSurfaces();
     return { ok: true, contactId: created.id };
@@ -284,6 +288,30 @@ export async function setPeopleListAction(input: {
       contactIds: input.contactIds,
       guestIds: input.guestIds,
       side: input.side,
+    });
+    revalidatePeopleSurfaces();
+    return { ok: true };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function addPeopleToNamedListAction(input: {
+  contactIds: string[];
+  guestIds: string[];
+  importId: string;
+}): Promise<PeopleActionResult> {
+  const importId = input.importId.trim();
+  if (!importId) {
+    return { ok: false, message: "List not found." };
+  }
+  try {
+    const wedding = await requireCurrentWedding();
+    await addPeopleToNamedList(prisma, {
+      weddingId: wedding.id,
+      importId,
+      contactIds: input.contactIds,
+      guestIds: input.guestIds,
     });
     revalidatePeopleSurfaces();
     return { ok: true };

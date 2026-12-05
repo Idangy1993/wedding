@@ -9,6 +9,7 @@ import { ingestContactFile } from "@/lib/contacts/ingest";
 import {
   addImportTag,
   addListTag,
+  hasImportTag,
   hasListTag,
   parseImportDecisions,
   pipelineFromImport,
@@ -74,6 +75,7 @@ export async function saveContactImport(
     text: string;
     nickname?: string;
     listSide?: GuestSide | null;
+    targetImportId?: string;
     decisions?: Record<string, ImportRowDecision>;
   },
 ): Promise<SaveImportResult> {
@@ -84,13 +86,21 @@ export async function saveContactImport(
   const parsed = ingestContactFile(input.filename, input.text);
   const existing = await db.contact.findMany({
     where: { weddingId: input.weddingId },
-    select: { id: true, fingerprint: true, heuristicTags: true },
+    select: { id: true, importId: true, fingerprint: true, heuristicTags: true },
   });
   const byFingerprint = new Map(
     existing.map((row) => [row.fingerprint, row]),
   );
   const decisions = input.decisions ?? {};
   const listSide = input.listSide ?? null;
+  const target = input.targetImportId
+    ? await db.contactImport.findFirst({
+        where: { id: input.targetImportId, weddingId: input.weddingId },
+      })
+    : null;
+  if (input.targetImportId && !target) {
+    throw new Error("List not found.");
+  }
 
   const unique: ParsedContact[] = [];
   const mergeIds: Array<{ id: string; tags: string[] }> = [];
@@ -106,6 +116,23 @@ export async function saveContactImport(
     const found = byFingerprint.get(contact.fingerprint);
     if (!found) {
       unique.push(contact);
+      continue;
+    }
+    if (target) {
+      if (
+        found.importId === target.id ||
+        hasImportTag(found.heuristicTags, target.id)
+      ) {
+        duplicateCount += 1;
+        continue;
+      }
+      mergeIds.push({
+        id: found.id,
+        tags: addImportTag(
+          listSide ? addListTag(found.heuristicTags, listSide) : found.heuristicTags,
+          target.id,
+        ),
+      });
       continue;
     }
     if (!listSide || hasListTag(found.heuristicTags, listSide)) {
@@ -124,19 +151,31 @@ export async function saveContactImport(
   );
   const pipelineCounts = countsFromPipelines(pipelines);
 
-  const record = await db.contactImport.create({
-    data: {
-      weddingId: input.weddingId,
-      source: parsed.source,
-      filename: input.filename,
-      nickname: input.nickname ?? "",
-      fileHash,
-      rowCount: parsed.contacts.length,
-      createdCount: unique.length,
-      duplicateCount,
-      errorCount: parsed.errors.length,
-    },
-  });
+  const record =
+    target ??
+    (await db.contactImport.create({
+      data: {
+        weddingId: input.weddingId,
+        source: parsed.source,
+        filename: input.filename,
+        nickname: input.nickname ?? "",
+        fileHash,
+        rowCount: parsed.contacts.length,
+        createdCount: unique.length,
+        duplicateCount,
+        errorCount: parsed.errors.length,
+      },
+    }));
+  if (target) {
+    await db.contactImport.update({
+      where: { id: target.id },
+      data: {
+        rowCount: target.rowCount + parsed.contacts.length,
+        createdCount: target.createdCount + unique.length,
+        duplicateCount: target.duplicateCount + duplicateCount,
+      },
+    });
+  }
 
   const merges = mergeIds.map((merge) => ({
     id: merge.id,

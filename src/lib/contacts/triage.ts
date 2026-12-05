@@ -37,6 +37,7 @@ export async function applyPipelineDecision(
     contactId: string;
     nextStatus: PipelineStatus;
     side?: GuestSide;
+    keepListTags?: boolean;
   },
 ): Promise<TriageResult> {
   const contact = await db.contact.findUnique({
@@ -64,7 +65,7 @@ export async function applyPipelineDecision(
     where: { id: contact.id },
     data: {
       pipelineStatus: input.nextStatus,
-      ...(shouldPromote(input.nextStatus)
+      ...(shouldPromote(input.nextStatus) && !input.keepListTags
         ? { heuristicTags: setListTag(contact.heuristicTags, nextSide) }
         : {}),
     },
@@ -93,7 +94,7 @@ export async function applyPipelineDecision(
         where: { id: contact.guest.id },
         data: {
           pipelineStatus: input.nextStatus,
-          ...(nextSide ? { side: nextSide } : {}),
+          ...(!input.keepListTags && nextSide ? { side: nextSide } : {}),
         },
       });
     }

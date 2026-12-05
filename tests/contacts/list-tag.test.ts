@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import {
   addListTag,
   classifyImportMatch,
+  importTag,
   inviteSideFromContext,
   LIST_TAG,
   listOwnerMatches,
@@ -73,6 +74,39 @@ test("personListOwner treats dual lists as Both unless one partner claimed them"
   );
   expect(personListOwner([LIST_TAG.SHARED], GuestSide.SHARED)).toBe("shared");
   expect(personListOwner([], GuestSide.PARTNER_B)).toBe("partner_b");
+});
+
+test("personListOwner counts every named list toward Both", () => {
+  const merav = "11111111-1111-4111-8111-111111111111";
+  const orna = "22222222-2222-4222-8222-222222222222";
+  const named = new Set([merav, orna]);
+  const onIdanAndMerav = [LIST_TAG.PARTNER_A, importTag(merav)];
+  expect(personListOwner(onIdanAndMerav, GuestSide.PARTNER_A, named)).toBe(
+    "shared",
+  );
+  expect(personListOwner(onIdanAndMerav, GuestSide.PARTNER_A)).toBe(
+    "partner_a",
+  );
+  expect(personListOwner([importTag(merav)], null, named)).toBeNull();
+  expect(
+    personListOwner([importTag(merav), importTag(orna)], null, named),
+  ).toBe("shared");
+  expect(
+    listOwnerMatches([importTag(merav)], "all", null, "leftover", named),
+  ).toBe(false);
+  expect(
+    listOwnerMatches([importTag(merav)], "partner_a", null, "union", named),
+  ).toBe(false);
+});
+
+test("classifyImportMatch attaches someone already saved onto the chosen list", () => {
+  const orna = "22222222-2222-4222-8222-222222222222";
+  expect(
+    classifyImportMatch([LIST_TAG.PARTNER_A], false, null, orna),
+  ).toBe("other_list");
+  expect(
+    classifyImportMatch([LIST_TAG.PARTNER_A, importTag(orna)], false, null, orna),
+  ).toBe("duplicate");
 });
 
 test("inviteSideFromContext follows the active list, else overlap is Both", () => {

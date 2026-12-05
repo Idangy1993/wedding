@@ -18,6 +18,7 @@ import {
   excludeGuestAction,
   joinPeopleAction,
   setPersonPipelineAction,
+  addPeopleToNamedListAction,
   setPeopleListAction,
   setPersonSeatsAction,
   togglePersonTagAction,
@@ -25,7 +26,10 @@ import {
   bulkTriageAction,
   undoPeopleAction,
 } from "@/app/(workspace)/guests/actions";
-import { AddContactForm } from "@/app/(workspace)/guests/add-contact-form";
+import {
+  AddContactForm,
+  type AddedContactList,
+} from "@/app/(workspace)/guests/add-contact-form";
 import { PersonDrawer } from "@/app/(workspace)/guests/person-drawer";
 import { SendWhatsAppSheet } from "@/app/(workspace)/guests/send-whatsapp";
 import {
@@ -50,6 +54,7 @@ import {
   inviteSideFromContext,
   isListTag,
   listOwnerToQuery,
+  listsOnPerson,
   personOnImport,
   setListTag,
   toggleTag,
@@ -582,6 +587,11 @@ export function GuestWorkspace({
     return () => window.clearTimeout(timer);
   }, [people]);
 
+  const namedListIds = useMemo(
+    () => new Set(namedLists.map((list) => list.id)),
+    [namedLists],
+  );
+
   const rows = useMemo(() => {
     const needle = searchValue.trim();
     const filtered = people.filter((row) => {
@@ -675,20 +685,26 @@ export function GuestWorkspace({
     });
   }, [replaceParams]);
 
-  function defaultAddSide(): AssignableSide | null {
+  function defaultAddList(): AddedContactList | null {
+    if (
+      activeImportId &&
+      namedLists.some((list) => list.id === activeImportId)
+    ) {
+      return { kind: "named", importId: activeImportId };
+    }
     if (listOwner === "partner_a") {
-      return GuestSide.PARTNER_A;
+      return { kind: "side", side: GuestSide.PARTNER_A };
     }
     if (listOwner === "partner_b") {
-      return GuestSide.PARTNER_B;
+      return { kind: "side", side: GuestSide.PARTNER_B };
     }
     if (listOwner === "shared") {
-      return GuestSide.SHARED;
+      return { kind: "side", side: GuestSide.SHARED };
     }
     return null;
   }
 
-  function onContactCreated(contactId: string, side: AssignableSide) {
+  function onContactCreated(contactId: string, list: AddedContactList) {
     setAddingContact(false);
     setStatusMessage("Added to Review.");
     replaceParams((params) => {
@@ -696,14 +712,20 @@ export function GuestWorkspace({
       params.delete("status");
       params.delete("rsvp");
       params.delete("q");
-      params.set(
-        "list",
-        side === GuestSide.PARTNER_A
-          ? "partner_a"
-          : side === GuestSide.PARTNER_B
-            ? "partner_b"
-            : "shared",
-      );
+      if (list.kind === "named") {
+        params.delete("list");
+        params.set("import", list.importId);
+      } else {
+        params.delete("import");
+        params.set(
+          "list",
+          list.side === GuestSide.PARTNER_A
+            ? "partner_a"
+            : list.side === GuestSide.PARTNER_B
+              ? "partner_b"
+              : "shared",
+        );
+      }
       params.set("person", contactId);
     });
     router.refresh();
@@ -1078,6 +1100,47 @@ export function GuestWorkspace({
     setStatusMessage(
       `Moved ${selected.length} to ${sideLabel(side, partnerAName, partnerBName)}`,
     );
+  }
+
+  async function runBulkNamed(importId: string, nickname: string) {
+    const selected = rows.filter((row) => selectedIds.includes(row.id));
+    if (selected.length === 0) {
+      setStatusMessage("Select people on the list first.");
+      return;
+    }
+    const contactIds = selected
+      .filter((row) => row.contactId)
+      .map((row) => row.contactId)
+      .filter((id): id is string => Boolean(id));
+    const guestIds = selected
+      .filter((row) => row.guestId)
+      .map((row) => row.guestId)
+      .filter((id): id is string => Boolean(id));
+    const result = await addPeopleToNamedListAction({
+      contactIds,
+      guestIds,
+      importId,
+    });
+    if (!result.ok) {
+      setStatusMessage(result.message);
+      return;
+    }
+    setTagOverrides((current) => {
+      const next = { ...current };
+      const tag = `import:${importId}`;
+      for (const person of selected) {
+        const tags = tagsOf(person);
+        next[person.id] = tags.includes(tag) ? tags : [...tags, tag];
+      }
+      return next;
+    });
+    setSelectedIds([]);
+    setStatusMessage(
+      selected.length === 1
+        ? `Added 1 person to ${nickname}.`
+        : `Added ${selected.length} people to ${nickname}.`,
+    );
+    router.refresh();
   }
 
   function tagsOf(person: PersonRow): string[] {
@@ -1544,6 +1607,16 @@ export function GuestWorkspace({
             >
               Both
             </Button>
+            {namedLists.map((list) => (
+              <Button
+                key={list.id}
+                size="sm"
+                variant="ghost"
+                onClick={() => void runBulkNamed(list.id, list.nickname)}
+              >
+                {list.nickname}
+              </Button>
+            ))}
           </div>
         </div>
       ) : null}
@@ -1775,8 +1848,8 @@ export function GuestWorkspace({
                             ? null
                             : sideOf(person)
                         }
-                        listName={
-                          namedLists.find((list) =>
+                        listNames={namedLists
+                          .filter((list) =>
                             personOnImport(
                               {
                                 importId: person.importId,
@@ -1784,7 +1857,20 @@ export function GuestWorkspace({
                               },
                               list.id,
                             ),
-                          )?.nickname ?? null
+                          )
+                          .map((list) => list.nickname)}
+                        onSeveralLists={
+                          listsOnPerson(
+                            tags,
+                            namedLists.some(
+                              (list) =>
+                                person.importId === list.id &&
+                                !tags.some((tag) => isListTag(tag)),
+                            )
+                              ? null
+                              : sideOf(person),
+                            namedListIds,
+                          ).length >= 2
                         }
                         partnerAName={partnerAName}
                         partnerBName={partnerBName}
@@ -1845,7 +1931,8 @@ export function GuestWorkspace({
         <AddContactForm
           partnerAName={partnerAName}
           partnerBName={partnerBName}
-          defaultSide={defaultAddSide()}
+          namedLists={namedLists}
+          defaultList={defaultAddList()}
           onClose={() => setAddingContact(false)}
           onCreated={onContactCreated}
         />

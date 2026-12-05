@@ -7,6 +7,7 @@ import { normalizePhone, normalizePhones } from "@/lib/contacts/phone";
 import {
   addImportTag,
   addListTag,
+  hasImportTag,
   isQuickTag,
   listTagFromSide,
   LIST_TAG_VALUES,
@@ -95,28 +96,41 @@ export async function confirmNameList(
   db: PrismaClient,
   input: {
     weddingId: string;
-    side: AssignableSide;
+    side: AssignableSide | null;
     nickname: string;
     decisions: NameListDecision[];
+    existingImportId?: string;
     nextStatus?: typeof PipelineStatus.INVITE | typeof PipelineStatus.MAYBE;
   },
 ) {
-  if (!isAssignableSide(input.side)) {
+  const namedOnly = !input.side;
+  if (input.side && !isAssignableSide(input.side)) {
+    throw new Error("Pick who this person belongs with.");
+  }
+  if (namedOnly && !input.existingImportId) {
     throw new Error("Pick who this person belongs with.");
   }
   const nextStatus = input.nextStatus ?? PipelineStatus.INVITE;
 
   const kept = input.decisions.filter((decision) => decision.kind !== "skip");
-  const record = await createNameListImport(db, {
-    weddingId: input.weddingId,
-    nickname: input.nickname,
-    rowCount: kept.length,
-    createdCount: input.decisions.filter((decision) => decision.kind === "add")
-      .length,
-    duplicateCount: input.decisions.filter(
-      (decision) => decision.kind === "already_invited",
-    ).length,
-  });
+  const record = input.existingImportId
+    ? await db.contactImport.findFirst({
+        where: { id: input.existingImportId, weddingId: input.weddingId },
+      })
+    : await createNameListImport(db, {
+        weddingId: input.weddingId,
+        nickname: input.nickname,
+        rowCount: kept.length,
+        createdCount: input.decisions.filter((decision) => decision.kind === "add")
+          .length,
+        duplicateCount: input.decisions.filter(
+          (decision) => decision.kind === "already_invited",
+        ).length,
+      });
+  if (!record) {
+    throw new Error("List not found.");
+  }
+  const listId = record.id;
 
   const claimedContacts = new Set<string>();
   const claimedGuests = new Set<string>();
@@ -133,8 +147,8 @@ export async function confirmNameList(
     await stampContactOnImport(db, {
       contactId,
       weddingId: input.weddingId,
-      importId: record.id,
-      side: input.side,
+      importId: listId,
+      ...(input.side ? { side: input.side } : {}),
     });
     const contact = await db.contact.findUnique({
       where: { id: contactId },
@@ -154,7 +168,7 @@ export async function confirmNameList(
     await applyPipelineDecision(db, {
       contactId,
       nextStatus,
-      side: input.side,
+      ...(input.side ? { side: input.side } : { keepListTags: true }),
     });
   }
 
@@ -169,8 +183,8 @@ export async function confirmNameList(
         await stampContactOnImport(db, {
           contactId: decision.contactId,
           weddingId: input.weddingId,
-          importId: record.id,
-          side: input.side,
+          importId: listId,
+          ...(input.side ? { side: input.side } : {}),
         });
       }
       continue;
@@ -204,7 +218,7 @@ export async function confirmNameList(
         const created = await db.contact.create({
           data: {
             weddingId: input.weddingId,
-            importId: record.id,
+            importId: listId,
             fullName: assembled.fullName,
             givenName: assembled.givenName,
             familyName: assembled.familyName,
@@ -212,8 +226,8 @@ export async function confirmNameList(
             phonesOriginal: assembled.phonesOriginal,
             phonesE164: assembled.phonesE164,
             heuristicTags: addImportTag(
-              addListTag([], input.side),
-              record.id,
+              input.side ? addListTag([], input.side) : [],
+              listId,
             ),
             fingerprint: assembled.fingerprint,
             pipelineStatus: PipelineStatus.INBOX,
@@ -225,7 +239,7 @@ export async function confirmNameList(
         await applyPipelineDecision(db, {
           contactId: created.id,
           nextStatus,
-          side: input.side,
+          ...(input.side ? { side: input.side } : { keepListTags: true }),
         });
         if (decision.allocatedSeats !== 1) {
           await db.guest.updateMany({
@@ -261,7 +275,7 @@ export async function confirmNameList(
         where: { id: guest.id },
         data: {
           pipelineStatus: nextStatus,
-          side: input.side,
+          ...(input.side ? { side: input.side } : {}),
         },
       });
     }
@@ -269,7 +283,7 @@ export async function confirmNameList(
   }
 
   return {
-    importId: record.id,
+    importId: listId,
     invitedCount,
     addedCount,
     skippedCount,
@@ -661,6 +675,53 @@ export async function setPeopleListOwner(
       throw new Error("Contact not found.");
     }
   });
+}
+
+export async function addPeopleToNamedList(
+  db: PrismaClient,
+  input: {
+    weddingId: string;
+    importId: string;
+    contactIds: string[];
+    guestIds: string[];
+  },
+): Promise<void> {
+  const list = await db.contactImport.findFirst({
+    where: { id: input.importId, weddingId: input.weddingId },
+    select: { id: true },
+  });
+  if (!list) {
+    throw new Error("List not found.");
+  }
+  const contactIds = new Set(input.contactIds);
+  if (input.guestIds.length > 0) {
+    const guests = await db.guest.findMany({
+      where: { weddingId: input.weddingId, id: { in: input.guestIds } },
+      select: { contactId: true },
+    });
+    for (const guest of guests) {
+      if (guest.contactId) contactIds.add(guest.contactId);
+    }
+  }
+  if (contactIds.size === 0) {
+    throw new Error("Select at least one person.");
+  }
+  const contacts = await db.contact.findMany({
+    where: { weddingId: input.weddingId, id: { in: [...contactIds] } },
+    select: { id: true, heuristicTags: true },
+  });
+  await Promise.all(
+    contacts
+      .filter((contact) => !hasImportTag(contact.heuristicTags, list.id))
+      .map((contact) =>
+        db.contact.update({
+          where: { id: contact.id },
+          data: {
+            heuristicTags: addImportTag(contact.heuristicTags, list.id),
+          },
+        }),
+      ),
+  );
 }
 
 export async function toggleContactTag(

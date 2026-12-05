@@ -109,9 +109,11 @@ function PreviewActions({
 export function ImportWizard({
   partnerAName,
   partnerBName,
+  namedLists,
 }: {
   partnerAName: string;
   partnerBName: string;
+  namedLists: Array<{ id: string; nickname: string }>;
 }) {
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -120,6 +122,7 @@ export function ImportWizard({
   const [dragging, setDragging] = useState(false);
   const [dismissedPreview, setDismissedPreview] = useState(false);
   const [listSide, setListSide] = useState<GuestSide | null>(null);
+  const [targetImportId, setTargetImportId] = useState<string | null>(null);
   const [nickname, setNickname] = useState("");
   const [previewState, previewAction, previewPending] = useActionState(
     previewImportAction,
@@ -181,12 +184,13 @@ export function ImportWizard({
   function onConfirm(event: FormEvent) {
     event.preventDefault();
     const listName = parseNickname(nickname);
-    if (!file || !listSide || !listName) {
+    if (!file || !listName || (!listSide && !targetImportId)) {
       return;
     }
     startTransition(() => {
       const data = fileToFormData(file);
-      data.set("listSide", listSide ?? "");
+      if (listSide) data.set("listSide", listSide);
+      if (targetImportId) data.set("targetImportId", targetImportId);
       data.set("nickname", listName);
       confirmAction(data);
     });
@@ -211,6 +215,7 @@ export function ImportWizard({
           row.existingTags,
           row.inFileDuplicate,
           listSide,
+          targetImportId,
         ),
       };
     });
@@ -222,9 +227,12 @@ export function ImportWizard({
       (row) => row.kind === "duplicate",
     ).length;
     const addCount = newCount + otherListCount;
-    const canAdd = Boolean(listSide) && Boolean(listName);
-    const ownerName =
-      listSide === GuestSide.PARTNER_A
+    const canAdd = Boolean(listName) && Boolean(listSide || targetImportId);
+    const targetName = namedLists.find((list) => list.id === targetImportId)
+      ?.nickname;
+    const ownerName = targetName
+      ? targetName
+      : listSide === GuestSide.PARTNER_A
         ? partnerAName
         : listSide === GuestSide.PARTNER_B
           ? partnerBName
@@ -285,17 +293,40 @@ export function ImportWizard({
                   key={item.value}
                   type="button"
                   size="sm"
-                  variant={listSide === item.value ? "default" : "secondary"}
-                  onClick={() => setListSide(item.value)}
+                  variant={
+                    !targetImportId && listSide === item.value
+                      ? "default"
+                      : "secondary"
+                  }
+                  onClick={() => {
+                    setTargetImportId(null);
+                    setListSide(item.value);
+                  }}
                 >
                   {item.label}
                 </Button>
               ))}
+              {namedLists.map((list) => (
+                <Button
+                  key={list.id}
+                  type="button"
+                  size="sm"
+                  variant={targetImportId === list.id ? "default" : "secondary"}
+                  onClick={() => {
+                    setListSide(null);
+                    setTargetImportId(list.id);
+                    setNickname(list.nickname);
+                  }}
+                >
+                  {list.nickname}
+                </Button>
+              ))}
             </div>
-            {!listSide ? (
+            {!listSide && !targetImportId ? (
               <p className="mt-2 text-sm text-ink-muted">
-                Required. Tags everyone in this file as {partnerAName},{" "}
-                {partnerBName}, or Both.
+                Required. {partnerAName}, {partnerBName}, Both, or an existing
+                list. Someone already on another list is kept once and marked
+                Both.
               </p>
             ) : null}
           </div>

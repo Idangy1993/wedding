@@ -1,3 +1,4 @@
+import { ImportSource } from "@prisma/client";
 import Link from "next/link";
 import { ImportLists } from "@/app/(workspace)/import/import-lists";
 import { ImportWizard } from "@/app/(workspace)/import/import-wizard";
@@ -22,6 +23,11 @@ export default async function ImportPage({
   const partnerAName = wedding?.partnerAName ?? "Partner A";
   const partnerBName = wedding?.partnerBName ?? "Partner B";
   const lists = wedding ? await listImportedLists(prisma, wedding.id) : [];
+  const namedLists = lists
+    .filter(
+      (list) => list.source === ImportSource.MANUAL && list.nickname.trim(),
+    )
+    .map((list) => ({ id: list.id, nickname: list.nickname }));
 
   return (
     <main id="main" className="px-4 py-6 md:px-10 md:py-10">
@@ -61,11 +67,13 @@ export default async function ImportPage({
           <NameListWizard
             partnerAName={partnerAName}
             partnerBName={partnerBName}
+            namedLists={namedLists}
           />
         ) : (
           <ImportWizard
             partnerAName={partnerAName}
             partnerBName={partnerBName}
+            namedLists={namedLists}
           />
         )}
       </div>

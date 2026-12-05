@@ -1,5 +1,6 @@
 import {
   GuestSide,
+  ImportSource,
   PipelineStatus,
   RsvpStatus,
   type PrismaClient,
@@ -7,6 +8,7 @@ import {
 import {
   listOwnerMatches,
   listTagsForPerson,
+  ownerSideForLists,
   parseImportId,
   parseListOwner,
   personOnImport,
@@ -190,6 +192,16 @@ export async function loadRsvpExport(
   const rsvpFilter = parseRsvpFilter(input.rsvp);
   const query = input.query?.trim() ?? "";
 
+  const namedImports = await db.contactImport.findMany({
+    where: {
+      weddingId: input.weddingId,
+      source: ImportSource.MANUAL,
+      NOT: { nickname: "" },
+    },
+    select: { id: true },
+  });
+  const namedListIds = new Set(namedImports.map((row) => row.id));
+
   const [guests, inbox, trashContacts, importRecord] = await Promise.all([
     db.guest.findMany({
       where: { weddingId: input.weddingId },
@@ -351,12 +363,23 @@ export async function loadRsvpExport(
     if (!rsvpStatusMatches(person.rsvpStatus, rsvpFilter)) {
       return false;
     }
+    const matchSide = ownerSideForLists(
+      person.heuristicTags,
+      person.side,
+      person.importId,
+      namedListIds,
+    );
+    const matchTags =
+      matchSide === null && person.side !== null
+        ? person.heuristicTags
+        : listTagsForPerson(person.heuristicTags, matchSide ?? person.side);
     if (
       !listOwnerMatches(
-        listTagsForPerson(person.heuristicTags, person.side),
+        matchTags,
         listOwner,
-        person.side,
+        matchSide,
         sideFilter === "unassigned" ? "leftover" : "union",
+        namedListIds,
       )
     ) {
       return false;

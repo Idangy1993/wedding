@@ -343,9 +343,11 @@ function ReviewCard({
 export function NameListWizard({
   partnerAName,
   partnerBName,
+  namedLists,
 }: {
   partnerAName: string;
   partnerBName: string;
+  namedLists: Array<{ id: string; nickname: string }>;
 }) {
   const pasteId = useId();
   const fileId = useId();
@@ -357,6 +359,7 @@ export function NameListWizard({
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [listSide, setListSide] = useState<GuestSide | null>(null);
+  const [targetImportId, setTargetImportId] = useState<string | null>(null);
   const [destination, setDestination] = useState<
     typeof PipelineStatus.INVITE | typeof PipelineStatus.MAYBE
   >(PipelineStatus.INVITE);
@@ -480,12 +483,13 @@ export function NameListWizard({
   function onConfirm(event: FormEvent) {
     event.preventDefault();
     const listName = parseNickname(nickname);
-    if (!listSide || !listName) {
+    if (!listName || (!listSide && !targetImportId)) {
       return;
     }
     startTransition(() => {
       const data = new FormData();
-      data.set("listSide", listSide);
+      if (listSide) data.set("listSide", listSide);
+      if (targetImportId) data.set("targetImportId", targetImportId);
       data.set("nickname", listName);
       data.set("nextStatus", destination);
       data.set("decisions", JSON.stringify(drafts.map(toDecision)));
@@ -532,7 +536,8 @@ export function NameListWizard({
   const inviteCount = matchedCount + addCount;
   const listName = parseNickname(nickname);
   const landingMaybe = destination === PipelineStatus.MAYBE;
-  const canInvite = Boolean(listSide) && Boolean(listName) && inviteCount > 0;
+  const canInvite =
+    Boolean(listSide || targetImportId) && Boolean(listName) && inviteCount > 0;
   const skippedCount =
     previewState?.ok === true ? previewState.skippedCount : 0;
   const skippedLine = skippedSummary(
@@ -727,16 +732,39 @@ export function NameListWizard({
                 key={item.value}
                 type="button"
                 size="sm"
-                variant={listSide === item.value ? "default" : "secondary"}
-                onClick={() => setListSide(item.value)}
+                variant={
+                  !targetImportId && listSide === item.value
+                    ? "default"
+                    : "secondary"
+                }
+                onClick={() => {
+                  setTargetImportId(null);
+                  setListSide(item.value);
+                }}
               >
                 {item.label}
               </Button>
             ))}
+            {namedLists.map((list) => (
+              <Button
+                key={list.id}
+                type="button"
+                size="sm"
+                variant={targetImportId === list.id ? "default" : "secondary"}
+                onClick={() => {
+                  setListSide(null);
+                  setTargetImportId(list.id);
+                  setNickname(list.nickname);
+                }}
+              >
+                {list.nickname}
+              </Button>
+            ))}
           </div>
-          {!listSide ? (
+          {!listSide && !targetImportId ? (
             <p className="mt-2 text-sm text-ink-muted">
-              Required. Whose list this is.
+              Required. {partnerAName}, {partnerBName}, Both, or an existing
+              list. Someone already saved stays one person and is marked Both.
             </p>
           ) : null}
         </div>
@@ -1059,7 +1087,7 @@ export function NameListWizard({
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm tabular-nums text-ink-muted">
-              {!listSide || !listName
+              {(!listSide && !targetImportId) || !listName
                 ? landingMaybe
                   ? `Name the list and pick whose it is, then send ${inviteCount} to Maybe.`
                   : `Name the list and pick whose it is, then invite ${inviteCount}.`

@@ -1,7 +1,7 @@
-import { GuestSide, PipelineStatus } from "@prisma/client";
+import { GuestSide, ImportSource, PipelineStatus } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
-import { LIST_TAG } from "@/lib/contacts/import-label";
+import { importTag, LIST_TAG } from "@/lib/contacts/import-label";
 import { createManualContact } from "@/lib/people/create-contact";
 import { prisma } from "../setup";
 
@@ -38,14 +38,54 @@ test("createManualContact adds a Review contact with phone and list", async () =
   expect(contact?.heuristicTags).toContain(LIST_TAG.PARTNER_A);
 });
 
-test("createManualContact rejects a duplicate name and phone", async () => {
+test("createManualContact attaches an existing person instead of duplicating them", async () => {
   const wedding = await seedWedding();
-  await createManualContact(prisma, {
+  const first = await createManualContact(prisma, {
     weddingId: wedding.id,
     fullName: "Dana Levi",
     phone: "050-123-4567",
-    side: GuestSide.SHARED,
+    side: GuestSide.PARTNER_A,
   });
+  const second = await createManualContact(prisma, {
+    weddingId: wedding.id,
+    fullName: "Dana Levi",
+    phone: "050-123-4567",
+    side: GuestSide.PARTNER_B,
+  });
+  expect(second.id).toBe(first.id);
+
+  const list = await prisma.contactImport.create({
+    data: {
+      weddingId: wedding.id,
+      source: ImportSource.MANUAL,
+      filename: "name-list",
+      nickname: "Orna",
+      fileHash: randomUUID(),
+      rowCount: 0,
+      createdCount: 0,
+      duplicateCount: 0,
+      errorCount: 0,
+    },
+  });
+  const third = await createManualContact(prisma, {
+    weddingId: wedding.id,
+    fullName: "Dana",
+    phone: "050-123-4567",
+    importId: list.id,
+  });
+  expect(third.id).toBe(first.id);
+
+  const contact = await prisma.contact.findUnique({ where: { id: first.id } });
+  expect(contact?.heuristicTags).toEqual(
+    expect.arrayContaining([
+      LIST_TAG.PARTNER_A,
+      LIST_TAG.PARTNER_B,
+      importTag(list.id),
+    ]),
+  );
+  expect(await prisma.contact.count({ where: { weddingId: wedding.id } })).toBe(
+    1,
+  );
 
   await expect(
     createManualContact(prisma, {

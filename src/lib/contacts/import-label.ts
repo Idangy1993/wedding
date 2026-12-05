@@ -231,12 +231,16 @@ export function classifyImportMatch(
   existingTags: string[] | null,
   inFileDuplicate: boolean,
   listSide: GuestSide | null,
+  targetImportId?: string | null,
 ): ImportRowMatch {
   if (inFileDuplicate) {
     return "duplicate";
   }
   if (existingTags === null) {
     return "new";
+  }
+  if (targetImportId) {
+    return hasImportTag(existingTags, targetImportId) ? "duplicate" : "other_list";
   }
   if (listSide && !hasListTag(existingTags, listSide)) {
     return "other_list";
@@ -269,21 +273,58 @@ export function listTagsForPerson(
   return fromSide ? [...tags, fromSide] : tags;
 }
 
+export function listsOnPerson(
+  tags: string[],
+  side: GuestSide | null = null,
+  namedListIds?: ReadonlySet<string> | null,
+): string[] {
+  const keys: string[] = [];
+  const hasA =
+    tags.includes(LIST_TAG.PARTNER_A) || side === GuestSide.PARTNER_A;
+  const hasB =
+    tags.includes(LIST_TAG.PARTNER_B) || side === GuestSide.PARTNER_B;
+  const hasShared =
+    tags.includes(LIST_TAG.SHARED) || side === GuestSide.SHARED;
+  if (hasShared) {
+    keys.push("partner_a", "partner_b");
+  } else {
+    if (hasA) keys.push("partner_a");
+    if (hasB) keys.push("partner_b");
+  }
+  if (namedListIds) {
+    for (const id of namedListIds) {
+      if (hasImportTag(tags, id)) keys.push(importTag(id));
+    }
+  }
+  return keys;
+}
+
+export function ownerSideForLists(
+  tags: string[],
+  side: GuestSide | null,
+  importId: string | null,
+  namedListIds: ReadonlySet<string>,
+): GuestSide | null {
+  const namedHome =
+    importId !== null &&
+    namedListIds.has(importId) &&
+    !tags.some((tag) => isListTag(tag));
+  return namedHome ? null : side;
+}
+
 export function personListOwner(
   tags: string[],
   side: GuestSide | null = null,
+  namedListIds?: ReadonlySet<string> | null,
 ): "partner_a" | "partner_b" | "shared" | null {
-  const hasA = tags.includes(LIST_TAG.PARTNER_A);
-  const hasB = tags.includes(LIST_TAG.PARTNER_B);
-  const hasShared =
-    tags.includes(LIST_TAG.SHARED) || side === GuestSide.SHARED;
-  if (hasShared || (hasA && hasB)) {
+  const keys = listsOnPerson(tags, side, namedListIds);
+  if (keys.length >= 2) {
     return "shared";
   }
-  if (side === GuestSide.PARTNER_A || hasA) {
+  if (keys[0] === "partner_a") {
     return "partner_a";
   }
-  if (side === GuestSide.PARTNER_B || hasB) {
+  if (keys[0] === "partner_b") {
     return "partner_b";
   }
   return null;
@@ -296,14 +337,15 @@ export function listOwnerMatches(
   owner: ListOwnerFilter,
   side: GuestSide | null = null,
   allMode: ListOwnerAllMode = "union",
+  namedListIds?: ReadonlySet<string> | null,
 ): boolean {
   if (owner === "all") {
     if (allMode === "leftover") {
-      return personListOwner(tags, side) === null;
+      return listsOnPerson(tags, side, namedListIds).length === 0;
     }
     return true;
   }
-  return personListOwner(tags, side) === owner;
+  return personListOwner(tags, side, namedListIds) === owner;
 }
 
 export function inviteSideFromContext(

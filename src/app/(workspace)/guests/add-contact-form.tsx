@@ -9,18 +9,24 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isAssignableSide, type AssignableSide } from "@/lib/people/sides";
 
+export type AddedContactList =
+  | { kind: "side"; side: AssignableSide }
+  | { kind: "named"; importId: string };
+
 export function AddContactForm({
   partnerAName,
   partnerBName,
-  defaultSide,
+  namedLists,
+  defaultList,
   onClose,
   onCreated,
 }: {
   partnerAName: string;
   partnerBName: string;
-  defaultSide: AssignableSide | null;
+  namedLists: Array<{ id: string; nickname: string }>;
+  defaultList: AddedContactList | null;
   onClose: () => void;
-  onCreated: (contactId: string, side: AssignableSide) => void;
+  onCreated: (contactId: string, list: AddedContactList) => void;
 }) {
   const titleId = useId();
   const nameId = useId();
@@ -30,20 +36,35 @@ export function AddContactForm({
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const [listSide, setListSide] = useState<AssignableSide | null>(defaultSide);
+  const [listChoice, setListChoice] = useState<AddedContactList | null>(
+    defaultList,
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const nameReady = Boolean(fullName.trim());
-  const canSave = nameReady && listSide !== null && !busy;
+  const canSave = nameReady && listChoice !== null && !busy;
   const owners: Array<{ value: AssignableSide; label: string }> = [
     { value: GuestSide.PARTNER_A, label: partnerAName },
     { value: GuestSide.PARTNER_B, label: partnerBName },
     { value: GuestSide.SHARED, label: "Both" },
   ];
 
+  function choiceSelected(choice: AddedContactList): boolean {
+    if (!listChoice) {
+      return false;
+    }
+    if (choice.kind === "named") {
+      return listChoice.kind === "named" && listChoice.importId === choice.importId;
+    }
+    return listChoice.kind === "side" && listChoice.side === choice.side;
+  }
+
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!listSide || !isAssignableSide(listSide) || busy) {
+    if (!listChoice || busy) {
+      return;
+    }
+    if (listChoice.kind === "side" && !isAssignableSide(listChoice.side)) {
       return;
     }
     if (!nameReady) {
@@ -57,7 +78,8 @@ export function AddContactForm({
         fullName,
         phone,
         email,
-        side: listSide,
+        side: listChoice.kind === "side" ? listChoice.side : undefined,
+        importId: listChoice.kind === "named" ? listChoice.importId : undefined,
       });
       if (!result.ok) {
         setError(result.message);
@@ -67,7 +89,7 @@ export function AddContactForm({
         setError("Could not add this person.");
         return;
       }
-      onCreated(result.contactId, listSide);
+      onCreated(result.contactId, listChoice);
     } finally {
       setBusy(false);
     }
@@ -132,19 +154,39 @@ export function AddContactForm({
             role="group"
             aria-labelledby={listId}
           >
-            {owners.map((item) => (
-              <Button
-                key={item.value}
-                type="button"
-                size="sm"
-                variant={listSide === item.value ? "default" : "secondary"}
-                onClick={() => setListSide(item.value)}
-              >
-                {item.label}
-              </Button>
-            ))}
+            {owners.map((item) => {
+              const choice: AddedContactList = { kind: "side", side: item.value };
+              return (
+                <Button
+                  key={item.value}
+                  type="button"
+                  size="sm"
+                  variant={choiceSelected(choice) ? "default" : "secondary"}
+                  onClick={() => setListChoice(choice)}
+                >
+                  {item.label}
+                </Button>
+              );
+            })}
+            {namedLists.map((list) => {
+              const choice: AddedContactList = {
+                kind: "named",
+                importId: list.id,
+              };
+              return (
+                <Button
+                  key={list.id}
+                  type="button"
+                  size="sm"
+                  variant={choiceSelected(choice) ? "default" : "secondary"}
+                  onClick={() => setListChoice(choice)}
+                >
+                  {list.nickname}
+                </Button>
+              );
+            })}
           </div>
-          {!listSide ? (
+          {!listChoice ? (
             <p className="mt-2 text-sm text-ink-muted">Required.</p>
           ) : null}
         </div>

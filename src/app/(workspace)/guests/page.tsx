@@ -9,9 +9,9 @@ import type {
 import { PageHeader } from "@/components/page-header";
 import { personDisplayName } from "@/lib/contacts/assemble";
 import {
-  isListTag,
   listOwnerMatches,
   listTagsForPerson,
+  ownerSideForLists,
   parseImportId,
   parseListOwner,
   personOnImport,
@@ -364,43 +364,60 @@ export default async function GuestsPage({
   const namedIds = new Set(namedImportRows.map((row) => row.id));
   const activeImportId = parseImportId(params.import);
 
-  function homeNamedList(person: PersonRow): boolean {
-    return (
-      person.importId !== null &&
-      namedIds.has(person.importId) &&
-      !person.heuristicTags.some((tag) => isListTag(tag))
+  function ownerSide(person: PersonRow): GuestSide | null {
+    return ownerSideForLists(
+      person.heuristicTags,
+      person.side,
+      person.importId,
+      namedIds,
     );
   }
 
-  function ownerSide(person: PersonRow): GuestSide | null {
-    return homeNamedList(person) ? null : person.side;
-  }
-
-  const ownerTags = (person: PersonRow) =>
-    homeNamedList(person)
+  const ownerTags = (person: PersonRow) => {
+    const side = ownerSide(person);
+    return side === null && person.side !== null
       ? person.heuristicTags
-      : listTagsForPerson(person.heuristicTags, person.side);
+      : listTagsForPerson(person.heuristicTags, side ?? person.side);
+  };
   const allMode = sideFilter === "unassigned" ? "leftover" : "union";
 
   const ownerCounts: OwnerCounts = {
     all: peopleAndSeats(
       people.filter((row) =>
-        listOwnerMatches(ownerTags(row), "all", ownerSide(row), allMode),
+        listOwnerMatches(ownerTags(row), "all", ownerSide(row), allMode, namedIds),
       ),
     ),
     partnerA: peopleAndSeats(
       people.filter((row) =>
-        listOwnerMatches(ownerTags(row), "partner_a", ownerSide(row)),
+        listOwnerMatches(
+          ownerTags(row),
+          "partner_a",
+          ownerSide(row),
+          "union",
+          namedIds,
+        ),
       ),
     ),
     partnerB: peopleAndSeats(
       people.filter((row) =>
-        listOwnerMatches(ownerTags(row), "partner_b", ownerSide(row)),
+        listOwnerMatches(
+          ownerTags(row),
+          "partner_b",
+          ownerSide(row),
+          "union",
+          namedIds,
+        ),
       ),
     ),
     shared: peopleAndSeats(
       people.filter((row) =>
-        listOwnerMatches(ownerTags(row), "shared", ownerSide(row)),
+        listOwnerMatches(
+          ownerTags(row),
+          "shared",
+          ownerSide(row),
+          "union",
+          namedIds,
+        ),
       ),
     ),
   };
@@ -420,7 +437,13 @@ export default async function GuestsPage({
     ),
   }));
   people = people.filter((person) =>
-    listOwnerMatches(ownerTags(person), listOwner, ownerSide(person), allMode),
+    listOwnerMatches(
+      ownerTags(person),
+      listOwner,
+      ownerSide(person),
+      allMode,
+      namedIds,
+    ),
   );
   if (activeImportId) {
     people = people.filter((person) =>

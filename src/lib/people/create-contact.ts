@@ -1,6 +1,11 @@
 import { PipelineStatus, Prisma, type PrismaClient } from "@prisma/client";
 import { assembleContact } from "@/lib/contacts/assemble";
-import { addListTag } from "@/lib/contacts/import-label";
+import {
+  addImportTag,
+  addListTag,
+  hasImportTag,
+  hasListTag,
+} from "@/lib/contacts/import-label";
 import {
   isAssignableSide,
   type AssignableSide,
@@ -13,10 +18,20 @@ export async function createManualContact(
     fullName: string;
     phone?: string;
     email?: string;
-    side: AssignableSide;
+    side?: AssignableSide;
+    importId?: string;
   },
 ) {
-  if (!isAssignableSide(input.side)) {
+  const namedListId = input.importId?.trim() || null;
+  if (namedListId) {
+    const list = await db.contactImport.findFirst({
+      where: { id: namedListId, weddingId: input.weddingId },
+      select: { id: true },
+    });
+    if (!list) {
+      throw new Error("List not found.");
+    }
+  } else if (!input.side || !isAssignableSide(input.side)) {
     throw new Error("Pick who this person belongs with.");
   }
 
@@ -32,29 +47,72 @@ export async function createManualContact(
     throw new Error("Add a name first.");
   }
 
+  const phoneE164 = assembled.phonesE164[0] ?? null;
   const existing = await db.contact.findFirst({
     where: {
       weddingId: input.weddingId,
-      fingerprint: assembled.fingerprint,
+      OR: [
+        { fingerprint: assembled.fingerprint },
+        ...(phoneE164 ? [{ phonesE164: { has: phoneE164 } }] : []),
+      ],
     },
-    select: { id: true },
+    select: {
+      id: true,
+      importId: true,
+      heuristicTags: true,
+      pipelineStatus: true,
+    },
   });
   if (existing) {
-    throw new Error("That person is already on the list.");
+    if (namedListId) {
+      const already =
+        existing.importId === namedListId ||
+        hasImportTag(existing.heuristicTags, namedListId);
+      if (already) {
+        throw new Error("That person is already on the list.");
+      }
+      await db.contact.update({
+        where: { id: existing.id },
+        data: {
+          heuristicTags: addImportTag(existing.heuristicTags, namedListId),
+          ...(existing.pipelineStatus === PipelineStatus.EXCLUDE
+            ? { pipelineStatus: PipelineStatus.INBOX }
+            : {}),
+        },
+      });
+      return { id: existing.id };
+    }
+    if (input.side && hasListTag(existing.heuristicTags, input.side)) {
+      throw new Error("That person is already on the list.");
+    }
+    if (input.side) {
+      await db.contact.update({
+        where: { id: existing.id },
+        data: {
+          heuristicTags: addListTag(existing.heuristicTags, input.side),
+          ...(existing.pipelineStatus === PipelineStatus.EXCLUDE
+            ? { pipelineStatus: PipelineStatus.INBOX }
+            : {}),
+        },
+      });
+      return { id: existing.id };
+    }
   }
 
   try {
     return await db.contact.create({
       data: {
         weddingId: input.weddingId,
-        importId: null,
+        importId: namedListId,
         fullName: assembled.fullName,
         givenName: assembled.givenName,
         familyName: assembled.familyName,
         emails: assembled.emails,
         phonesOriginal: assembled.phonesOriginal,
         phonesE164: assembled.phonesE164,
-        heuristicTags: addListTag(assembled.heuristicTags, input.side),
+        heuristicTags: namedListId
+          ? addImportTag(assembled.heuristicTags, namedListId)
+          : addListTag(assembled.heuristicTags, input.side!),
         fingerprint: assembled.fingerprint,
         pipelineStatus: PipelineStatus.INBOX,
         rawJson: assembled.raw as Prisma.InputJsonValue,

@@ -103,14 +103,26 @@ export async function confirmImportAction(
     return { ok: false, message: read.message };
   }
 
+  const targetImportId = parseImportId(
+    String(formData.get("targetImportId") ?? ""),
+  );
   const nickname = parseNickname(String(formData.get("nickname") ?? ""));
   if (!nickname) {
     return { ok: false, message: "Name this list (1–40 characters)." };
   }
 
   const listSide = parseListSide(String(formData.get("listSide") ?? ""));
-  if (!listSide) {
+  if (!targetImportId && !listSide) {
     return { ok: false, message: "Pick whose list this is." };
+  }
+  if (targetImportId) {
+    const owned = await prisma.contactImport.findFirst({
+      where: { id: targetImportId, weddingId: wedding.id },
+      select: { id: true },
+    });
+    if (!owned) {
+      return { ok: false, message: "List not found." };
+    }
   }
 
   let result;
@@ -121,6 +133,7 @@ export async function confirmImportAction(
       text: read.text,
       nickname,
       listSide,
+      targetImportId: targetImportId ?? undefined,
     });
   } catch (error) {
     const message =
@@ -135,9 +148,14 @@ export async function confirmImportAction(
       ? "partner_a"
       : listSide === "PARTNER_B"
         ? "partner_b"
-        : "shared";
+        : listSide === "SHARED"
+          ? "shared"
+          : null;
+  const added = result.createdCount + result.mergedCount;
   redirect(
-    `/guests?side=unassigned&list=${listQuery}&import=${result.importId}&added=${result.createdCount + result.mergedCount}&from=import`,
+    listQuery
+      ? `/guests?side=unassigned&list=${listQuery}&import=${result.importId}&added=${added}&from=import`
+      : `/guests?side=unassigned&import=${result.importId}&added=${added}&from=import`,
   );
 }
 
@@ -333,14 +351,26 @@ export async function confirmNameListAction(
     return { ok: false, message: "No wedding found. Seed the database first." };
   }
 
+  const targetImportId = parseImportId(
+    String(formData.get("targetImportId") ?? ""),
+  );
   const listSide = parseListSide(String(formData.get("listSide") ?? ""));
-  if (!listSide || !isAssignableSide(listSide)) {
+  if (!targetImportId && (!listSide || !isAssignableSide(listSide))) {
     return { ok: false, message: "Pick whose list this is." };
   }
 
   const nickname = parseNickname(String(formData.get("nickname") ?? ""));
   if (!nickname) {
     return { ok: false, message: "Name this list (1–40 characters)." };
+  }
+  if (targetImportId) {
+    const owned = await prisma.contactImport.findFirst({
+      where: { id: targetImportId, weddingId: wedding.id },
+      select: { id: true, nickname: true },
+    });
+    if (!owned) {
+      return { ok: false, message: "List not found." };
+    }
   }
 
   const nextStatus =
@@ -356,9 +386,10 @@ export async function confirmNameListAction(
     );
     const result = await confirmNameList(prisma, {
       weddingId: wedding.id,
-      side: listSide,
+      side: listSide && isAssignableSide(listSide) ? listSide : null,
       nickname,
       decisions,
+      existingImportId: targetImportId ?? undefined,
       nextStatus,
     });
     invited = result.invitedCount + result.addedCount;
