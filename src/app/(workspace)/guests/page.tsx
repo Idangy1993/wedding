@@ -436,15 +436,6 @@ export default async function GuestsPage({
       ),
     ),
   }));
-  people = people.filter((person) =>
-    listOwnerMatches(
-      ownerTags(person),
-      listOwner,
-      ownerSide(person),
-      allMode,
-      namedIds,
-    ),
-  );
   if (activeImportId) {
     people = people.filter((person) =>
       personOnImport(
@@ -453,6 +444,16 @@ export default async function GuestsPage({
           heuristicTags: person.heuristicTags,
         },
         activeImportId,
+      ),
+    );
+  } else {
+    people = people.filter((person) =>
+      listOwnerMatches(
+        ownerTags(person),
+        listOwner,
+        ownerSide(person),
+        allMode,
+        namedIds,
       ),
     );
   }

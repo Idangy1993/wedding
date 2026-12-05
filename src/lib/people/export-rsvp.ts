@@ -363,26 +363,28 @@ export async function loadRsvpExport(
     if (!rsvpStatusMatches(person.rsvpStatus, rsvpFilter)) {
       return false;
     }
-    const matchSide = ownerSideForLists(
-      person.heuristicTags,
-      person.side,
-      person.importId,
-      namedListIds,
-    );
-    const matchTags =
-      matchSide === null && person.side !== null
-        ? person.heuristicTags
-        : listTagsForPerson(person.heuristicTags, matchSide ?? person.side);
-    if (
-      !listOwnerMatches(
-        matchTags,
-        listOwner,
-        matchSide,
-        sideFilter === "unassigned" ? "leftover" : "union",
+    if (!importId) {
+      const matchSide = ownerSideForLists(
+        person.heuristicTags,
+        person.side,
+        person.importId,
         namedListIds,
-      )
-    ) {
-      return false;
+      );
+      const matchTags =
+        matchSide === null && person.side !== null
+          ? person.heuristicTags
+          : listTagsForPerson(person.heuristicTags, matchSide ?? person.side);
+      if (
+        !listOwnerMatches(
+          matchTags,
+          listOwner,
+          matchSide,
+          sideFilter === "unassigned" ? "leftover" : "union",
+          namedListIds,
+        )
+      ) {
+        return false;
+      }
     }
     return matchesQuery(person, query);
   });
